@@ -225,6 +225,101 @@ html.native-macos[data-theme="dark"] .glass-capsule {
   gap: 12px;
 }
 
+/* Thanh menu desktop dành cho Windows / Linux (ẩn tự động trên macOS) */
+.win-menubar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: -12px -14px 0;
+  padding: 3px 10px;
+  min-height: 30px;
+  background: color-mix(in srgb, var(--glass-bg-strong) 88%, transparent);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border-bottom: 1px solid var(--divider);
+  flex-shrink: 0;
+  user-select: none;
+  z-index: 60;
+}
+
+.win-menubar.hidden {
+  display: none;
+}
+
+.win-menu-btn {
+  height: 24px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.win-menu-btn:hover,
+.win-menu-btn.open {
+  background: var(--control-hover);
+}
+
+.win-menu-btn.open {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.win-menu-dropdown {
+  min-width: 248px;
+  z-index: 90;
+}
+
+.ctx-item:disabled {
+  opacity: 0.42;
+  cursor: default;
+  pointer-events: none;
+}
+
+.about-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.about-app-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.18);
+}
+
+.about-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.about-body p {
+  margin: 0;
+}
+
+.about-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--control-bg);
+  border: 1px solid var(--divider);
+  color: var(--text-primary);
+  font-size: 12.5px;
+}
+
 /* Top Floating Safari 27 Bar */
 .topbar {
   position: relative;
@@ -455,94 +550,94 @@ html.native-macos[data-theme="dark"] .glass-capsule {
 }
 
 .inspector {
-  width: 328px;
-  font-size: 15.6px;
+  width: 308px;
+  font-size: 14px;
 }
 
-/* Tăng kích thước font chữ toàn bộ thanh công cụ bên phải lên 1,2 lần */
+/* Kích thước font chữ cột công cụ bên phải (~90% so với bản 1,2x, gọn gàng cho cả Chỉnh sửa ảnh & Ghép ảnh) */
 .inspector .insp-label {
-  font-size: 12.6px;
+  font-size: 11.3px;
 }
 
 .inspector .insp-label.clickable::after {
-  font-size: 13.2px;
+  font-size: 11.9px;
 }
 
 .inspector .sub-label {
-  font-size: 13.8px;
+  font-size: 12.4px;
 }
 
 .inspector .primary-glass-btn {
-  height: 40px;
-  font-size: 15.6px;
+  height: 38px;
+  font-size: 14px;
 }
 
 .inspector .primary-glass-btn svg {
-  width: 18px;
-  height: 18px;
+  width: 16.5px;
+  height: 16.5px;
 }
 
 .inspector .soft-btn {
-  height: 36px;
+  height: 34px;
   padding: 0 8px;
-  font-size: 14.4px;
+  font-size: 13px;
 }
 
 .inspector .soft-btn.sm {
-  height: 32px;
-  font-size: 13.8px;
+  height: 30px;
+  font-size: 12.4px;
 }
 
 .inspector .toggle-row {
-  font-size: 15px;
+  font-size: 13.5px;
 }
 
 .inspector .slider-head {
-  font-size: 13.8px;
+  font-size: 12.4px;
 }
 
 .inspector .layout-card strong {
-  font-size: 15px;
+  font-size: 13.5px;
 }
 
 .inspector .layout-card small {
-  font-size: 12.6px;
+  font-size: 11.3px;
 }
 
 .inspector .field-row {
-  font-size: 15px;
+  font-size: 13.5px;
 }
 
 .inspector .mac-select {
-  height: 32px;
-  font-size: 14.4px;
+  height: 30px;
+  font-size: 13px;
 }
 
 .inspector .mini-seg-btn {
-  height: 28px;
-  padding: 0 10px;
-  font-size: 13.8px;
+  height: 26px;
+  padding: 0 9px;
+  font-size: 12.4px;
 }
 
 .inspector .pdf-summary {
-  font-size: 14.4px;
+  font-size: 13px;
 }
 
 .inspector .pdf-pick-name {
-  font-size: 13.8px;
+  font-size: 12.4px;
 }
 
 .inspector .multi-select-banner {
-  font-size: 14.4px;
+  font-size: 13px;
 }
 
 .inspector .mini-text-btn {
-  font-size: 13.8px;
+  font-size: 12.4px;
 }
 
 .inspector .accent-pill-btn.lg {
-  height: 42px;
-  font-size: 16.2px;
+  height: 39px;
+  font-size: 14.6px;
 }
 
 .floating-panel.collapsed {
@@ -913,7 +1008,7 @@ html[data-theme="dark"] .photo-thumb-box {
   max-width: 420px;
 }
 
-/* Bộ chọn ảnh ghép PDF trong Inspector */
+/* Bộ chọn ảnh ghép trong Inspector */
 .pdf-pick-actions {
   display: flex;
   align-items: center;
@@ -1189,7 +1284,7 @@ html[data-theme="dark"] .ctx-menu {
   white-space: nowrap;
 }
 
-/* Cột sắp xếp thứ tự ảnh dạng lưới dọc 2 × n bên trái tại màn hình Ghép PDF */
+/* Cột sắp xếp thứ tự ảnh dạng lưới dọc 2 × n bên trái tại màn hình Ghép ảnh */
 .pdf-order-sidebar {
   width: 268px;
 }
@@ -1277,9 +1372,108 @@ html[data-theme="dark"] .ctx-menu {
   line-height: 1;
 }
 
-/* Hộp thoại chọn thêm ảnh từ Chỉnh sửa ảnh vào ghép PDF */
+/* Hộp thoại chọn thêm ảnh từ Chỉnh sửa ảnh vào ghép ảnh */
 .pdf-add-modal {
   max-width: 560px;
+}
+
+/* Hộp thoại Print to ... (In trực tiếp ra máy in hoặc Lưu file PDF) */
+.print-to-modal {
+  max-width: 460px;
+}
+
+.print-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.print-option-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--divider);
+  background: var(--control-bg);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.16s var(--ease-spring), background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.print-option-card:hover {
+  background: var(--control-hover);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--divider));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08);
+  transform: translateY(-1px);
+}
+
+.print-option-card:active {
+  transform: scale(0.99);
+}
+
+.print-option-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.print-option-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.print-icon-printer {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+.print-icon-pdf {
+  background: color-mix(in srgb, #e5484d 14%, transparent);
+  color: #e5484d;
+}
+
+.print-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.print-option-text strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.print-option-text small {
+  font-size: 12px;
+  line-height: 1.38;
+  color: var(--text-secondary);
+}
+
+.print-option-chevron {
+  font-size: 20px;
+  line-height: 1;
+  color: var(--text-tertiary, var(--text-secondary));
+  opacity: 0.7;
+  flex-shrink: 0;
+}
+
+.print-frame-hidden {
+  position: fixed;
+  width: 0;
+  height: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .pdf-add-grid {
@@ -2273,7 +2467,7 @@ html[data-theme="dark"] .viewer-wrap.apple-photos-single {
   to { opacity: 1; transform: translate(-50%, 0); }
 }
 
-/* Thanh trạng thái đường dẫn tệp nhỏ gọn dưới cùng ứng dụng (kiểu Finder Path Bar) */
+/* Thanh trạng thái đường dẫn file nhỏ gọn dưới cùng ứng dụng (kiểu Finder Path Bar) */
 .status-bar {
   display: flex;
   align-items: center;

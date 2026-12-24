@@ -78,6 +78,10 @@ INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
                 <string>com.microsoft.bmp</string>
                 <string>public.heic</string>
                 <string>public.heif</string>
+                <string>public.avif</string>
+                <string>com.compuserve.gif</string>
+                <string>public.jpeg-2000</string>
+                <string>com.microsoft.ico</string>
                 <string>public.image</string>
             </array>
             <key>CFBundleTypeExtensions</key>
@@ -85,12 +89,20 @@ INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
                 <string>png</string>
                 <string>jpg</string>
                 <string>jpeg</string>
+                <string>jfif</string>
+                <string>heic</string>
+                <string>heif</string>
+                <string>hif</string>
+                <string>avif</string>
                 <string>webp</string>
                 <string>bmp</string>
                 <string>tif</string>
                 <string>tiff</string>
-                <string>heic</string>
-                <string>heif</string>
+                <string>gif</string>
+                <string>jp2</string>
+                <string>j2k</string>
+                <string>ico</string>
+                <string>tga</string>
             </array>
         </dict>
     </array>
@@ -179,9 +191,17 @@ def _get_otool_deps(binary: Path) -> List[str]:
 
 
 def _render_icon_1024():
-    """Vẽ biểu tượng PicCrop 1024×1024 chuẩn Apple squircle gradient xanh + tài liệu trắng + 4 góc crop."""
+    """Đọc biểu tượng PicCrop 1024×1024 từ assets/PicCrop.png (ưu tiên icon tùy chỉnh của ứng dụng)."""
+    from PIL import Image
+
+    custom_icon = ROOT / "smart_doc_studio" / "assets" / "PicCrop.png"
+    if custom_icon.is_file():
+        with Image.open(custom_icon) as im:
+            rgba = im.convert("RGBA")
+            return rgba if rgba.size == (1024, 1024) else rgba.resize((1024, 1024), Image.Resampling.LANCZOS)
+
     import numpy as np
-    from PIL import Image, ImageDraw
+    from PIL import ImageDraw
 
     S = 2048
     k = S / 512.0
@@ -231,7 +251,7 @@ def _render_icon_1024():
 
 
 def _build_icns(icns_dst: Path) -> None:
-    """Tạo tệp biểu tượng macOS chuẩn PicCrop.icns."""
+    """Tạo file biểu tượng macOS chuẩn PicCrop.icns."""
     from PIL import Image
 
     icon_1024 = _render_icon_1024()
@@ -514,7 +534,7 @@ def _embed_slim_python_runtime(python_dst: Path, arch: str) -> None:
             elif base == "cv2" and n in ("data", "gapi", "typing", "qt", "LICENSE.txt", "LICENSE-3RD-PARTY.txt"):
                 drop.add(n)
             elif base == "PIL" and (
-                n.startswith(("_imagingtk", "_imagingmorph", "_avif", "_imagingcms", "_imagingmath"))
+                n.startswith(("_imagingtk", "_imagingmorph", "_imagingcms", "_imagingmath"))
                 or n in (
                     "ImageTk.py",
                     "ImageQt.py",
@@ -523,7 +543,6 @@ def _embed_slim_python_runtime(python_dst: Path, arch: str) -> None:
                     "ImageGrab.py",
                     "ImageCms.py",
                     "ImageMath.py",
-                    "AvifImagePlugin.py",
                     "BlpImagePlugin.py",
                     "BufrStubImagePlugin.py",
                     "CurImagePlugin.py",
@@ -675,6 +694,7 @@ def build_macos() -> None:
         "-Osize",
         "-framework", "AppKit",
         "-framework", "CoreServices",
+        "-framework", "PDFKit",
         "-framework", "WebKit",
         str(swift_src),
         "-o", str(host_bin),
@@ -718,7 +738,7 @@ def build_macos() -> None:
     # 6. Tạo file cài đặt .dmg nén LZMA (ULMO)
     dmg_name = f"{__app_name__}-{__version__}-macOS-{arch}.dmg"
     dmg_path = dist_dir / dmg_name
-    print("6/6 Tạo tệp cài đặt macOS (.dmg nén LZMA)…")
+    print("6/6 Tạo file cài đặt macOS (.dmg nén LZMA)…")
     _create_dmg(app_bundle, dmg_path, icns_path)
 
     size_mb = dmg_path.stat().st_size / (1024 * 1024)
@@ -760,7 +780,6 @@ def build_windows() -> None:
         "PIL.ImageShow",
         "PIL.ImageCms",
         "PIL.ImageMath",
-        "PIL.AvifImagePlugin",
         "cv2.gapi",
         "cv2.data",
     ]
@@ -791,6 +810,10 @@ def build_windows() -> None:
         "webview.platforms.edgechromium",
         "--hidden-import",
         "webview.platforms.winforms",
+        "--hidden-import",
+        "pillow_heif",
+        "--collect-binaries",
+        "pillow_heif",
     ]
     for mod in excludes:
         cmd.extend(["--exclude-module", mod])

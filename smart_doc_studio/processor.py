@@ -13,10 +13,25 @@ Bao gồm:
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
+import sys
+import tempfile
 from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
-from PIL import Image, ImageEnhance, ImageOps
+from PIL import Image, ImageEnhance, ImageOps, UnidentifiedImageError
+
+_HEIF_PILLOW_READY = False
+try:
+    import pillow_heif as _pillow_heif  # type: ignore
+
+    _pillow_heif.register_heif_opener()
+    if hasattr(_pillow_heif, "register_avif_opener"):
+        _pillow_heif.register_avif_opener()
+    _HEIF_PILLOW_READY = True
+except Exception:
+    pass
 
 
 class _LazyCV2:
@@ -47,12 +62,27 @@ cv2 = _LazyCV2()
 SUPPORTED_IMAGE_EXTENSIONS = (
     ".jpg",
     ".jpeg",
+    ".jfif",
     ".png",
-    ".bmp",
+    ".heic",
+    ".heif",
+    ".hif",
+    ".avif",
     ".webp",
+    ".bmp",
     ".tif",
     ".tiff",
+    ".gif",
+    ".jp2",
+    ".j2k",
+    ".ico",
+    ".tga",
+    ".ppm",
+    ".pgm",
+    ".pbm",
 )
+
+_SIPS_FALLBACK_EXTENSIONS = (".heic", ".heif", ".hif", ".jp2", ".j2k", ".psd", ".icns")
 
 
 def pil_to_bgr(img: Image.Image) -> np.ndarray:
@@ -70,16 +100,62 @@ def bgr_to_pil(bgr: np.ndarray) -> Image.Image:
     return Image.fromarray(rgb)
 
 
-def load_image(file_path: str) -> Image.Image:
-    """Đọc ảnh từ ổ đĩa và tự động chuẩn hóa hướng xoay EXIF."""
-    with Image.open(file_path) as img:
-        img = ImageOps.exif_transpose(img)
-        if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
-            rgba = img.convert("RGBA")
-            background = Image.new("RGB", rgba.size, (255, 255, 255))
-            background.paste(rgba, mask=rgba.split()[3])
-            return background
-        return img.convert("RGB").copy()
+def _normalize_pil_rgb(img: Image.Image) -> Image.Image:
+    """Chuẩn hóa hướng xoay EXIF và chuyển mượt mọi kênh alpha/palette sang RGB nền trắng."""
+    if getattr(img, "is_animated", False):
+        try:
+            img.seek(0)
+        except Exception:
+            pass
+    img = ImageOps.exif_transpose(img)
+    if img.mode in ("RGBA", "LA", "PA") or (img.mode == "P" and "transparency" in img.info):
+        rgba = img.convert("RGBA")
+        background = Image.new("RGB", rgba.size, (255, 255, 255))
+        background.paste(rgba, mask=rgba.split()[3])
+        return background
+    return img.convert("RGB").copy()
+
+
+def _load_via_macos_sips(file_path: str, max_dim: Optional[int] = None) -> Image.Image:
+    """Giải mã gốc bằng /usr/bin/sips trên macOS (hỗ trợ .heic/.heif iPhone không cần thư viện ngoài)."""
+    sips_bin = shutil.which("sips") or "/usr/bin/sips"
+    if sys.platform != "darwin" or not os.path.isfile(sips_bin):
+        raise UnidentifiedImageError(
+            f"Không thể đọc định dạng ảnh '{os.path.splitext(file_path)[1]}'. Hãy cài thư viện pillow-heif."
+        )
+    with tempfile.TemporaryDirectory(prefix="piccrop_heic_") as tmpdir:
+        out_fmt = "jpeg" if max_dim else "png"
+        out_path = os.path.join(tmpdir, f"decoded.{out_fmt}")
+        cmd = [sips_bin, "-s", "format", out_fmt]
+        if max_dim:
+            cmd.extend(["-Z", str(max(64, int(max_dim)))])
+        cmd.extend([file_path, "--out", out_path])
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if proc.returncode != 0 or not os.path.isfile(out_path):
+            detail = (proc.stderr or proc.stdout or "").strip()
+            raise UnidentifiedImageError(f"Không thể giải mã ảnh '{os.path.basename(file_path)}': {detail}")
+        with Image.open(out_path) as decoded:
+            return _normalize_pil_rgb(decoded)
+
+
+def load_image(file_path: str, max_dim: Optional[int] = None) -> Image.Image:
+    """Đọc ảnh từ ổ đĩa (hỗ trợ JPEG/PNG/HEIC iPhone/AVIF/WebP/TIFF/BMP/GIF/JP2...) và chuẩn hóa EXIF."""
+    try:
+        with Image.open(file_path) as img:
+            if max_dim and getattr(img, "format", None) == "JPEG" and max(img.size) > max_dim * 2:
+                try:
+                    img.draft("RGB", (max_dim * 2, max_dim * 2))
+                except Exception:
+                    pass
+            rgb = _normalize_pil_rgb(img)
+            if max_dim and max(rgb.size) > max_dim:
+                rgb.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+            return rgb
+    except (UnidentifiedImageError, OSError):
+        ext = os.path.splitext(file_path)[1].lower()
+        if sys.platform == "darwin" and ext in _SIPS_FALLBACK_EXTENSIONS:
+            return _load_via_macos_sips(file_path, max_dim=max_dim)
+        raise
 
 
 def save_image(
@@ -88,7 +164,7 @@ def save_image(
     quality: int = 100,
     dpi: Optional[Tuple[int, int]] = None,
 ) -> str:
-    """Lưu ảnh ra file theo định dạng của phần mở rộng."""
+    """Lưu ảnh ra file theo định dạng của phần mở rộng (hỗ trợ cả HEIC/HEIF/AVIF/JP2/GIF...)."""
     ext = os.path.splitext(file_path)[1].lower()
     if not ext:
         file_path = f"{file_path}.png"
@@ -99,26 +175,51 @@ def save_image(
         os.makedirs(out_dir, exist_ok=True)
 
     rgb = img.convert("RGB")
+    q = max(10, min(100, int(quality)))
     save_kwargs = {}
     if dpi:
         save_kwargs["dpi"] = dpi
 
-    if ext in (".jpg", ".jpeg"):
-        save_kwargs["quality"] = max(10, min(100, int(quality)))
+    if ext in (".jpg", ".jpeg", ".jfif"):
+        save_kwargs["quality"] = q
         save_kwargs["optimize"] = True
-        save_kwargs["subsampling"] = 0 if quality >= 90 else 2
+        save_kwargs["subsampling"] = 0 if q >= 90 else 2
         rgb.save(file_path, format="JPEG", **save_kwargs)
     elif ext == ".png":
         save_kwargs["optimize"] = True
         rgb.save(file_path, format="PNG", **save_kwargs)
     elif ext == ".webp":
-        save_kwargs["quality"] = max(10, min(100, int(quality)))
+        save_kwargs["quality"] = q
         rgb.save(file_path, format="WEBP", **save_kwargs)
     elif ext in (".tif", ".tiff"):
         save_kwargs["compression"] = "tiff_deflate"
         rgb.save(file_path, format="TIFF", **save_kwargs)
     elif ext == ".bmp":
         rgb.save(file_path, format="BMP")
+    elif ext == ".gif":
+        rgb.save(file_path, format="GIF")
+    elif ext in (".jp2", ".j2k"):
+        rgb.save(file_path, format="JPEG2000")
+    elif ext in (".heic", ".heif", ".hif"):
+        if _HEIF_PILLOW_READY:
+            rgb.save(file_path, format="HEIF", quality=q)
+        elif sys.platform == "darwin":
+            sips_bin = shutil.which("sips") or "/usr/bin/sips"
+            with tempfile.TemporaryDirectory(prefix="piccrop_heic_out_") as tmpdir:
+                tmp_png = os.path.join(tmpdir, "src.png")
+                rgb.save(tmp_png, format="PNG")
+                proc = subprocess.run(
+                    [sips_bin, "-s", "format", "heic", "-s", "formatOptions", str(q), tmp_png, "--out", file_path],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if proc.returncode != 0 or not os.path.isfile(file_path):
+                    raise OSError(f"Không thể lưu định dạng HEIC: {(proc.stderr or proc.stdout).strip()}")
+        else:
+            raise OSError("Cần thư viện pillow-heif để lưu định dạng HEIC/HEIF.")
+    elif ext == ".avif":
+        rgb.save(file_path, format="AVIF", quality=q)
     else:
         rgb.save(file_path, **save_kwargs)
 

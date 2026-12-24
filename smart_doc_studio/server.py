@@ -1,18 +1,23 @@
-"""Máy chủ cục bộ (127.0.0.1, 100% offline) phục vụ giao diện macOS 27 Liquid Glass & hộp thoại tệp gốc."""
+"""Máy chủ cục bộ (127.0.0.1, 100% offline) phục vụ giao diện macOS 27 Liquid Glass & hộp thoại file gốc."""
 
 from __future__ import annotations
 
+import atexit
 import base64
+import ctypes
 import gc
 import io
 import json
 import mimetypes
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
+import uuid
 from collections import OrderedDict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,7 +26,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 from PIL import Image, ImageOps
 
-from . import __app_name__, __version__
+from . import __app_name__, __author__, __email__, __version__
 from .ai_crop import (
     AICropConfig,
     detect_document_corners_ai,
@@ -69,7 +74,7 @@ if not os.path.isdir(WEB_DIR):
 
 
 # ---------------------------------------------------------------------------
-# Hộp thoại Mở / Lưu tệp gốc của hệ điều hành (macOS Finder & Windows Explorer)
+# Hộp thoại Mở / Lưu file gốc của hệ điều hành (macOS Finder & Windows Explorer)
 # ---------------------------------------------------------------------------
 
 
@@ -119,11 +124,12 @@ def native_open_images_dialog(title: str = "Chọn ảnh") -> List[str]:
         paths = filedialog.askopenfilenames(
             title=title,
             filetypes=[
-                ("Tất cả tệp ảnh", exts),
-                ("JPEG", "*.jpg *.jpeg"),
+                ("Tất cả file ảnh", exts),
+                ("HEIC / HEIF (iPhone)", "*.heic *.heif *.hif *.avif"),
+                ("JPEG", "*.jpg *.jpeg *.jfif"),
                 ("PNG", "*.png"),
-                ("WEBP", "*.webp"),
-                ("TIFF / BMP", "*.tif *.tiff *.bmp"),
+                ("WEBP / GIF / JP2", "*.webp *.gif *.jp2 *.j2k"),
+                ("TIFF / BMP / ICO / TGA", "*.tif *.tiff *.bmp *.ico *.tga"),
             ],
         )
         return list(paths) if paths else []
@@ -137,7 +143,7 @@ def native_save_file_dialog(
     initial_dir: Optional[str] = None,
     filetypes: Optional[List[Tuple[str, str]]] = None,
 ) -> Optional[str]:
-    """Mở hộp thoại Lưu tệp gốc của hệ điều hành."""
+    """Mở hộp thoại Lưu file gốc của hệ điều hành."""
     if sys.platform == "darwin":
         safe_title = title.replace('"', '\\"')
         safe_name = default_name.replace('"', '\\"')
@@ -165,7 +171,7 @@ def native_save_file_dialog(
             initialdir=initial_dir or os.path.expanduser("~"),
             initialfile=default_name,
             defaultextension=ext,
-            filetypes=filetypes or [("Tất cả tệp", "*.*")],
+            filetypes=filetypes or [("Tất cả file", "*.*")],
         )
         return path or None
     finally:
@@ -211,6 +217,22 @@ class StudioState:
         self.client_connected: bool = False
         # Bộ nhớ đệm ảnh thu nhỏ giới hạn (tối đa 48 ảnh × ~18 KB ≈ < 1 MB RAM)
         self._thumb_cache: "OrderedDict[Tuple[str, str, int, int], bytes]" = OrderedDict()
+        # Công việc in tạm thời (tự dọn file tạm khi có lệnh in mới hoặc thoát app)
+        self._print_jobs: Dict[str, Dict[str, Any]] = {}
+        self.on_request_quit = None
+        atexit.register(self.cleanup_print_jobs)
+
+    def cleanup_print_jobs(self) -> None:
+        with self.lock:
+            jobs = list(self._print_jobs.values())
+            self._print_jobs.clear()
+        for job in jobs:
+            p = job.get("pdfPath")
+            if p and os.path.isfile(p):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
 
     def clear_thumb_cache(self, doc_id: Optional[str] = None) -> None:
         with self.lock:
@@ -236,6 +258,8 @@ class StudioState:
             return {
                 "appName": __app_name__,
                 "version": __version__,
+                "author": __author__,
+                "email": __email__,
                 "platform": sys.platform,
                 "documents": [d.to_meta(i) for i, d in enumerate(self.documents)],
                 "selectedIndex": self.selected_index,
@@ -392,14 +416,28 @@ class StudioState:
             try:
                 b64 = data_url.split(",", 1)[1] if "," in data_url else data_url
                 raw = base64.b64decode(b64)
-                with Image.open(io.BytesIO(raw)) as opened:
-                    opened = ImageOps.exif_transpose(opened)
-                    if opened.mode in ("RGBA", "LA"):
-                        bg = Image.new("RGB", opened.size, (255, 255, 255))
-                        bg.paste(opened.convert("RGBA"), mask=opened.convert("RGBA").split()[3])
-                        img = bg
-                    else:
-                        img = opened.convert("RGB").copy()
+                try:
+                    with Image.open(io.BytesIO(raw)) as opened:
+                        if getattr(opened, "is_animated", False):
+                            try:
+                                opened.seek(0)
+                            except Exception:
+                                pass
+                        opened = ImageOps.exif_transpose(opened)
+                        if opened.mode in ("RGBA", "LA", "PA") or (opened.mode == "P" and "transparency" in opened.info):
+                            rgba = opened.convert("RGBA")
+                            bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                            bg.paste(rgba, mask=rgba.split()[3])
+                            img = bg
+                        else:
+                            img = opened.convert("RGB").copy()
+                except Exception:
+                    ext = os.path.splitext(name)[1] or ".bin"
+                    with tempfile.TemporaryDirectory(prefix="piccrop_drop_") as td:
+                        tmp_f = os.path.join(td, f"upload{ext}")
+                        with open(tmp_f, "wb") as f:
+                            f.write(raw)
+                        img = load_image(tmp_f)
                 doc, did_crop, _ = self._ingest_image(img, file_path=None, display_name=name)
                 del img
                 ingested.append((doc, did_crop))
@@ -428,27 +466,103 @@ class StudioState:
         return loaded, cropped_cnt, errors
 
 
+def move_to_trash(file_path: str) -> None:
+    """Chuyển file vào Thùng rác (Trash trên macOS / Recycle Bin trên Windows) để có thể khôi phục."""
+    abs_path = os.path.abspath(file_path)
+    if not os.path.exists(abs_path):
+        raise FileNotFoundError(f"Không tìm thấy file: {abs_path}")
+
+    if sys.platform == "darwin":
+        # Dùng API gốc Cocoa NSFileManager.trashItemAtURL (không hiện pop-up hỏi quyền Finder, hỗ trợ Put Back)
+        jxa = (
+            "ObjC.import('Foundation');"
+            "var path = $.NSProcessInfo.processInfo.environment.objectForKey('PICCROP_TRASH_PATH');"
+            "var url = $.NSURL.fileURLWithPath(path);"
+            "var err = Ref();"
+            "var ok = $.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError(url, null, err);"
+            "if (!ok) { throw new Error(ObjC.unwrap(err[0].localizedDescription)); }"
+        )
+        env = os.environ.copy()
+        env["PICCROP_TRASH_PATH"] = abs_path
+        proc = subprocess.run(
+            ["osascript", "-l", "JavaScript", "-e", jxa],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        if proc.returncode == 0 and not os.path.exists(abs_path):
+            return
+        # Dự phòng: chuyển trực tiếp vào ~/.Trash
+        trash_dir = os.path.expanduser("~/.Trash")
+        if os.path.isdir(trash_dir):
+            base = os.path.basename(abs_path)
+            stem, ext = os.path.splitext(base)
+            dst = os.path.join(trash_dir, base)
+            counter = 1
+            while os.path.exists(dst):
+                dst = os.path.join(trash_dir, f"{stem} {counter}{ext}")
+                counter += 1
+            shutil.move(abs_path, dst)
+            return
+        raise OSError((proc.stderr or "Không thể chuyển file vào Thùng rác.").strip())
+
+    if sys.platform == "win32":
+        from ctypes import wintypes
+
+        class SHFILEOPSTRUCTW(ctypes.Structure):
+            _fields_ = [
+                ("hwnd", wintypes.HWND),
+                ("wFunc", wintypes.UINT),
+                ("pFrom", wintypes.LPCWSTR),
+                ("pTo", wintypes.LPCWSTR),
+                ("fFlags", wintypes.WORD),
+                ("fAnyOperationsAborted", wintypes.BOOL),
+                ("hNameMappings", wintypes.LPVOID),
+                ("lpszProgressTitle", wintypes.LPCWSTR),
+            ]
+
+        FO_DELETE = 3
+        FOF_SILENT = 0x0004
+        FOF_NOCONFIRMATION = 0x0010
+        FOF_ALLOWUNDO = 0x0040
+        FOF_NOERRORUI = 0x0400
+
+        op = SHFILEOPSTRUCTW()
+        op.hwnd = None
+        op.wFunc = FO_DELETE
+        op.pFrom = abs_path + "\0\0"
+        op.pTo = None
+        op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT
+        res = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))  # type: ignore[attr-defined]
+        if res != 0 or op.fAnyOperationsAborted:
+            raise OSError(f"Không thể chuyển file vào Recycle Bin (mã lỗi {res}).")
+        return
+
+    # Linux: ưu tiên gio trash / trash-put, dự phòng FreeDesktop Trash
+    for cmd in (["gio", "trash", abs_path], ["trash-put", abs_path]):
+        if shutil.which(cmd[0]):
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            if proc.returncode == 0:
+                return
+    trash_files = os.path.expanduser("~/.local/share/Trash/files")
+    os.makedirs(trash_files, exist_ok=True)
+    base = os.path.basename(abs_path)
+    stem, ext = os.path.splitext(base)
+    dst = os.path.join(trash_files, base)
+    counter = 1
+    while os.path.exists(dst):
+        dst = os.path.join(trash_files, f"{stem}_{counter}{ext}")
+        counter += 1
+    shutil.move(abs_path, dst)
+
+
 def _encode_image_from_path_fast(src_path: str, max_dim: int, quality: int = 86) -> bytes:
-    """Đọc và thu nhỏ trực tiếp từ đĩa bằng JPEG draft() giảm tới 16× RAM khi hiển thị lưới."""
-    with Image.open(src_path) as im:
-        if getattr(im, "format", None) == "JPEG" and max(im.size) > max_dim * 2:
-            try:
-                im.draft("RGB", (max_dim * 2, max_dim * 2))
-            except Exception:
-                pass
-        im = ImageOps.exif_transpose(im)
-        if im.mode in ("RGBA", "LA"):
-            bg = Image.new("RGB", im.size, (255, 255, 255))
-            rgba = im.convert("RGBA")
-            bg.paste(rgba, mask=rgba.split()[3])
-            work = bg
-        else:
-            work = im.convert("RGB")
-        if max(work.size) > max_dim:
-            work.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
-        buf = io.BytesIO()
-        work.save(buf, format="JPEG", quality=quality)
-        return buf.getvalue()
+    """Đọc và thu nhỏ trực tiếp từ đĩa (hỗ trợ JPEG draft() & mọi định dạng gồm HEIC/HEIF/AVIF)."""
+    work = load_image(src_path, max_dim=max_dim)
+    buf = io.BytesIO()
+    work.save(buf, format="JPEG", quality=quality)
+    return buf.getvalue()
 
 
 def _encode_image_bytes(img: Image.Image, max_dim: Optional[int] = None, fmt: str = "JPEG", quality: int = 90) -> bytes:
@@ -583,6 +697,88 @@ def create_server(
 
                     self._send_bytes(raw, "image/jpeg")
                     return
+
+            if path.startswith("/api/pdf/print-page/"):
+                parts = path.strip("/").split("/")
+                # /api/pdf/print-page/<token>/<page_idx>
+                if len(parts) == 5:
+                    _, _, _, token, idx_str = parts
+                    with studio.lock:
+                        job = studio._print_jobs.get(token)
+                    if not job:
+                        self._send_json({"error": "Phiên in đã hết hạn"}, status=404)
+                        return
+                    try:
+                        page_idx = int(idx_str)
+                    except ValueError:
+                        self._send_json({"error": "Trang không hợp lệ"}, status=400)
+                        return
+                    cfg: PdfExportConfig = job["cfg"]
+                    doc_ids = job["docIds"]
+                    with studio.lock:
+                        if doc_ids:
+                            id_set = {str(i) for i in doc_ids}
+                            selected_docs = [d for d in studio.documents if d.doc_id in id_set]
+                        else:
+                            selected_docs = list(studio.documents)
+                    total_pages = get_total_pages(len(selected_docs), cfg.images_per_page)
+                    if not selected_docs or page_idx < 0 or page_idx >= total_pages:
+                        self._send_json({"error": "Không tìm thấy trang in"}, status=404)
+                        return
+                    start = page_idx * cfg.images_per_page
+                    pw, ph = get_page_size_px(cfg.page_size, cfg.orientation, cfg.dpi)
+                    cols, rows = get_grid_dimensions(cfg.images_per_page, cfg.orientation)
+                    max_cell_px = max(480, int(round(max(pw / cols, ph / rows) * 1.15)))
+                    chunk = []
+                    for d in selected_docs[start : start + cfg.images_per_page]:
+                        src_path = d.current_source_path()
+                        if src_path and os.path.isfile(src_path):
+                            im = load_image(src_path, max_dim=max_cell_px)
+                        else:
+                            im = d.current
+                            if max(im.size) > max_cell_px:
+                                im.thumbnail((max_cell_px, max_cell_px), Image.Resampling.LANCZOS)
+                        chunk.append(im)
+                    rendered = render_pdf_page(
+                        chunk,
+                        config=cfg,
+                        page_index=page_idx,
+                        total_pages=total_pages,
+                    )
+                    del chunk
+                    raw = _encode_image_bytes(rendered, fmt="JPEG", quality=95)
+                    del rendered
+                    self._send_bytes(raw, "image/jpeg")
+                    return
+
+            if path.startswith("/print-view/"):
+                token = path.strip("/").split("/", 1)[1]
+                with studio.lock:
+                    job = studio._print_jobs.get(token)
+                if not job:
+                    self._send_json({"error": "Phiên in không tồn tại"}, status=404)
+                    return
+                cfg = job["cfg"]
+                w_mm, h_mm = PAGE_SIZES_MM.get(cfg.page_size, PAGE_SIZES_MM["A4"])
+                if cfg.orientation == "landscape":
+                    w_mm, h_mm = h_mm, w_mm
+                pages_html = "\n".join(
+                    f'<div class="print-page"><img src="/api/pdf/print-page/{token}/{i}" alt="" /></div>'
+                    for i in range(job["pageCount"])
+                )
+                html = (
+                    "<!doctype html><html><head><meta charset='utf-8'><title>PicCrop — Print</title>"
+                    f"<style>@page {{ size: {w_mm}mm {h_mm}mm; margin: 0; }} "
+                    "html, body { margin: 0; padding: 0; background: #fff; } "
+                    f".print-page {{ width: {w_mm}mm; height: {h_mm}mm; page-break-after: always; break-after: page; overflow: hidden; display: flex; align-items: center; justify-content: center; }} "
+                    ".print-page:last-child { page-break-after: auto; break-after: auto; } "
+                    ".print-page img { width: 100%; height: 100%; object-fit: contain; display: block; }"
+                    "</style></head><body>"
+                    f"{pages_html}"
+                    "</body></html>"
+                )
+                self._send_bytes(html.encode("utf-8"), "text/html; charset=utf-8")
+                return
 
             # Phục vụ tài nguyên tĩnh cục bộ (HTML/CSS/JS) từ smart_doc_studio/web/
             rel = "index.html" if path in ("/", "") else path.lstrip("/")
@@ -759,7 +955,7 @@ def create_server(
                         fpath = d.file_path
                         if fpath and os.path.isfile(fpath):
                             try:
-                                os.remove(fpath)
+                                move_to_trash(fpath)
                                 deleted_disk += 1
                                 deleted_ids.add(d.doc_id)
                             except OSError as exc:
@@ -785,16 +981,16 @@ def create_server(
                     gc.collect()
                     if deleted_disk > 0:
                         msg = (
-                            f"Đã xóa trực tiếp {deleted_disk} tệp gốc khỏi máy tính."
+                            f"Đã chuyển {deleted_disk} file vào Thùng rác."
                             if deleted_disk > 1
-                            else f"Đã xóa trực tiếp tệp gốc khỏi máy tính."
+                            else "Đã chuyển file vào Thùng rác."
                         )
                     elif no_disk_path > 0:
-                        msg = f"Đã gỡ {no_disk_path} ảnh khỏi danh sách (ảnh không có tệp gốc trên ổ đĩa)."
+                        msg = f"Đã gỡ {no_disk_path} ảnh khỏi danh sách (ảnh không có file gốc trên ổ đĩa)."
                     else:
                         msg = ""
                     if errors:
-                        msg = (msg + " " if msg else "") + f"Lỗi xóa {len(errors)} tệp: {errors[0]}"
+                        msg = (msg + " " if msg else "") + f"Lỗi chuyển vào Thùng rác ({len(errors)} file): {errors[0]}"
                     self._send_json(
                         {
                             **studio.serialize(msg),
@@ -808,12 +1004,12 @@ def create_server(
                     doc_id = str(payload.get("id", ""))
                     raw_name = str(payload.get("newName", "")).strip()
                     if not raw_name:
-                        self._send_json({"error": "Tên tệp không được để trống."}, status=400)
+                        self._send_json({"error": "Tên file không được để trống."}, status=400)
                         return
                     # Loại bỏ ký tự đường dẫn không hợp lệ
                     safe_name = os.path.basename(raw_name).replace("/", "_").replace("\\", "_").strip()
                     if not safe_name or safe_name in (".", ".."):
-                        self._send_json({"error": "Tên tệp không hợp lệ."}, status=400)
+                        self._send_json({"error": "Tên file không hợp lệ."}, status=400)
                         return
 
                     with studio.lock:
@@ -830,14 +1026,14 @@ def create_server(
                             final_name = safe_name
 
                         if final_name == doc.display_name:
-                            self._send_json(studio.serialize("Tên tệp không thay đổi."))
+                            self._send_json(studio.serialize("Tên file không thay đổi."))
                             return
 
                         if doc.file_path and os.path.isfile(doc.file_path):
                             parent_dir = os.path.dirname(doc.file_path)
                             new_full_path = os.path.join(parent_dir, final_name)
                             if os.path.exists(new_full_path) and os.path.abspath(new_full_path) != os.path.abspath(doc.file_path):
-                                self._send_json({"error": f"Đã tồn tại tệp '{final_name}' trong cùng thư mục."}, status=409)
+                                self._send_json({"error": f"Đã tồn tại file '{final_name}' trong cùng thư mục."}, status=409)
                                 return
                             old_full_path = doc.file_path
                             os.rename(old_full_path, new_full_path)
@@ -1342,7 +1538,7 @@ def create_server(
                         self._send_json({"error": "Chưa có ảnh nào được chọn để lưu"}, status=400)
                         return
 
-                    # Trường hợp 1 ảnh: Save đè tệp gốc / Save As chọn tệp mới
+                    # Trường hợp 1 ảnh: Save đè file gốc / Save As chọn file mới
                     if len(targets) == 1:
                         doc = targets[0]
                         with studio.lock:
@@ -1379,7 +1575,7 @@ def create_server(
                         self._send_json({**studio.serialize(f"Đã lưu: {saved}"), "savedCount": 1})
                         return
 
-                    # Trường hợp nhiều ảnh đã chọn: lưu hàng loạt (Save ghi đè tệp gốc; Save As chọn thư mục đích)
+                    # Trường hợp nhiều ảnh đã chọn: lưu hàng loạt (Save ghi đè file gốc; Save As chọn thư mục đích)
                     if is_save_as:
                         folder = payload.get("outputDir") or native_choose_folder_dialog(
                             f"Chọn thư mục lưu {len(targets)} ảnh đã chọn"
@@ -1418,11 +1614,11 @@ def create_server(
                         )
                         return
 
-                    # Batch Save: ghi đè tệp gốc của các ảnh đã chọn (nếu ảnh nào chưa có file_path mới hỏi thư mục)
+                    # Batch Save: ghi đè file gốc của các ảnh đã chọn (nếu ảnh nào chưa có file_path mới hỏi thư mục)
                     need_folder = any(not d.file_path for d in targets)
                     fallback_folder = payload.get("outputDir")
                     if need_folder and not fallback_folder:
-                        fallback_folder = native_choose_folder_dialog("Chọn thư mục lưu các ảnh chưa có tệp gốc")
+                        fallback_folder = native_choose_folder_dialog("Chọn thư mục lưu các ảnh chưa có file gốc")
                         if not fallback_folder:
                             self._send_json(studio.serialize())
                             return
@@ -1506,7 +1702,7 @@ def create_server(
                     need_folder = any(not d.file_path for d in dirty_docs)
                     chosen_folder = str(fallback_dir) if fallback_dir else None
                     if need_folder and not chosen_folder:
-                        chosen_folder = native_choose_folder_dialog("Chọn thư mục lưu các ảnh chưa có tệp gốc")
+                        chosen_folder = native_choose_folder_dialog("Chọn thư mục lưu các ảnh chưa có file gốc")
                         if not chosen_folder:
                             self._send_json({**studio.serialize("Đã hủy lưu trước khi thoát."), "savedCount": 0, "cancelled": True})
                             return
@@ -1593,12 +1789,13 @@ def create_server(
                     )
                     return
 
-                if path == "/api/pdf/export":
+                if path in ("/api/pdf/export", "/api/pdf/prepare-print"):
+                    is_prepare_print = path == "/api/pdf/prepare-print"
                     cfg = _parse_pdf_config(payload)
                     doc_ids = payload.get("docIds") or []
                     with studio.lock:
                         if not studio.documents:
-                            self._send_json({"error": "Chưa có ảnh nào để xuất PDF"}, status=400)
+                            self._send_json({"error": "Chưa có ảnh nào để ghép ảnh / in"}, status=400)
                             return
                         if doc_ids:
                             id_set = {str(i) for i in doc_ids}
@@ -1606,23 +1803,27 @@ def create_server(
                         else:
                             selected_docs = list(studio.documents)
                         if not selected_docs:
-                            self._send_json({"error": "Không có ảnh hợp lệ để xuất PDF"}, status=400)
+                            self._send_json({"error": "Không có ảnh hợp lệ để ghép ảnh / in"}, status=400)
                             return
                         first_path = selected_docs[0].file_path
 
-                    initial_dir = os.path.dirname(first_path) if first_path else os.path.expanduser("~")
-                    default_name = f"TaiLieu_{cfg.images_per_page}anh_trang.pdf"
-                    out_path = payload.get("outputPath") or native_save_file_dialog(
-                        title="Save as PDF",
-                        default_name=default_name,
-                        initial_dir=initial_dir,
-                        filetypes=[("Tệp PDF (*.pdf)", "*.pdf")],
-                    )
-                    if not out_path:
-                        self._send_json(studio.serialize())
-                        return
+                    if is_prepare_print:
+                        token = uuid.uuid4().hex[:12]
+                        out_path = os.path.join(tempfile.gettempdir(), f"piccrop_print_{token}.pdf")
+                    else:
+                        initial_dir = os.path.dirname(first_path) if first_path else os.path.expanduser("~")
+                        default_name = f"TaiLieu_{cfg.images_per_page}anh_trang.pdf"
+                        out_path = payload.get("outputPath") or native_save_file_dialog(
+                            title="Lưu dưới dạng PDF",
+                            default_name=default_name,
+                            initial_dir=initial_dir,
+                            filetypes=[("File PDF (*.pdf)", "*.pdf")],
+                        )
+                        if not out_path:
+                            self._send_json(studio.serialize())
+                            return
 
-                    # Tính đúng kích thước pixel của từng ô trên trang PDF để giải mã vừa đủ nét, giảm mạnh đỉnh RAM
+                    # Tính đúng kích thước pixel của từng ô trên trang để giải mã vừa đủ nét, giảm mạnh đỉnh RAM
                     pw, ph = get_page_size_px(cfg.page_size, cfg.orientation, cfg.dpi)
                     cols, rows = get_grid_dimensions(cfg.images_per_page, cfg.orientation)
                     max_cell_px = max(480, int(round(max(pw / cols, ph / rows) * 1.15)))
@@ -1630,18 +1831,11 @@ def create_server(
                     for d in selected_docs:
                         src_path = d.current_source_path()
                         if src_path and os.path.isfile(src_path):
-                            with Image.open(src_path) as opened:
-                                if getattr(opened, "format", None) == "JPEG" and max(opened.size) > max_cell_px * 2:
-                                    try:
-                                        opened.draft("RGB", (max_cell_px * 2, max_cell_px * 2))
-                                    except Exception:
-                                        pass
-                                opened = ImageOps.exif_transpose(opened)
-                                im = opened.convert("RGB")
+                            im = load_image(src_path, max_dim=max_cell_px)
                         else:
                             im = d.current
-                        if max(im.size) > max_cell_px:
-                            im.thumbnail((max_cell_px, max_cell_px), Image.Resampling.LANCZOS)
+                            if max(im.size) > max_cell_px:
+                                im.thumbnail((max_cell_px, max_cell_px), Image.Resampling.LANCZOS)
                         imgs.append(im)
 
                     saved = export_images_to_pdf(imgs, out_path, cfg)
@@ -1649,14 +1843,90 @@ def create_server(
                     del imgs
                     gc.collect()
                     pages = get_total_pages(n_imgs, cfg.images_per_page)
+
+                    if is_prepare_print:
+                        studio.cleanup_print_jobs()
+                        with studio.lock:
+                            studio._print_jobs[token] = {
+                                "pdfPath": saved,
+                                "cfg": cfg,
+                                "docIds": [d.doc_id for d in selected_docs],
+                                "pageCount": pages,
+                                "imageCount": n_imgs,
+                            }
+                        self._send_json(
+                            {
+                                "printToken": token,
+                                "pdfPath": saved,
+                                "printViewUrl": f"/print-view/{token}",
+                                "pageCount": pages,
+                                "imageCount": n_imgs,
+                                "pageSize": cfg.page_size,
+                                "orientation": cfg.orientation,
+                            }
+                        )
+                        return
+
                     self._send_json(
                         {
-                            **studio.serialize(f"Đã Save as PDF ({n_imgs} ảnh • {pages} trang): {saved}"),
+                            **studio.serialize(f"Đã lưu file PDF ({n_imgs} ảnh • {pages} trang): {saved}"),
                             "exportedPath": saved,
                             "pageCount": pages,
                             "imageCount": n_imgs,
                         }
                     )
+                    return
+
+                if path == "/api/set-default-viewer":
+                    if sys.platform == "win32":
+                        try:
+                            import winreg  # type: ignore
+
+                            exe_path = sys.executable if getattr(sys, "frozen", False) else os.path.abspath(sys.argv[0])
+                            if exe_path.lower().endswith(".exe"):
+                                cmd_val = f'"{exe_path}" "%1"'
+                                icon_val = f"{exe_path},0"
+                                exts = (".png", ".jpg", ".jpeg", ".jfif", ".heic", ".heif", ".avif", ".webp", ".bmp", ".tif", ".tiff", ".gif", ".jp2")
+                                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Applications\PicCrop.exe") as k:
+                                    winreg.SetValueEx(k, "FriendlyAppName", 0, winreg.REG_SZ, __app_name__)
+                                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Applications\PicCrop.exe\DefaultIcon") as k:
+                                    winreg.SetValueEx(k, "", 0, winreg.REG_SZ, icon_val)
+                                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Applications\PicCrop.exe\shell\open\command") as k:
+                                    winreg.SetValueEx(k, "", 0, winreg.REG_SZ, cmd_val)
+                                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Applications\PicCrop.exe\SupportedTypes") as k:
+                                    for e in exts:
+                                        winreg.SetValueEx(k, e, 0, winreg.REG_SZ, "")
+                                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\PicCrop\Capabilities") as k:
+                                    winreg.SetValueEx(k, "ApplicationName", 0, winreg.REG_SZ, __app_name__)
+                                    winreg.SetValueEx(k, "ApplicationDescription", 0, winreg.REG_SZ, "Crop ảnh tự động, tối ưu tài liệu và ghép ảnh / Print to ... offline")
+                                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\PicCrop\Capabilities\FileAssociations") as k:
+                                    for e in exts:
+                                        winreg.SetValueEx(k, e, 0, winreg.REG_SZ, "PicCrop.Image")
+                                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\RegisteredApplications") as k:
+                                    winreg.SetValueEx(k, "PicCrop", 0, winreg.REG_SZ, r"Software\PicCrop\Capabilities")
+                                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\PicCrop.Image\DefaultIcon") as k:
+                                    winreg.SetValueEx(k, "", 0, winreg.REG_SZ, icon_val)
+                                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\PicCrop.Image\shell\open\command") as k:
+                                    winreg.SetValueEx(k, "", 0, winreg.REG_SZ, cmd_val)
+                            os.startfile("ms-settings:defaultapps")  # type: ignore[attr-defined]
+                            self._send_json(
+                                studio.serialize("Đã mở Cài đặt Ứng dụng mặc định (Default Apps) — hãy chọn PicCrop cho các file ảnh.")
+                            )
+                        except Exception as exc:
+                            self._send_json({"error": f"Không mở được Cài đặt ứng dụng mặc định: {exc}"}, status=500)
+                        return
+                    self._send_json(
+                        studio.serialize("Trên macOS, hãy dùng menu PicCrop → Đặt làm trình xem ảnh mặc định…")
+                    )
+                    return
+
+                if path == "/api/request-quit":
+                    self._send_json({"ok": True})
+                    cb = studio.on_request_quit
+                    if callable(cb):
+                        threading.Thread(target=cb, daemon=True).start()
+                    elif shutdown_event is not None:
+                        shutdown_event.set()
                     return
 
                 self._send_json({"error": "Endpoint không tồn tại"}, status=404)

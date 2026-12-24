@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PicCrop</title>
+  <link rel="icon" type="image/png" href="/icon.png" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -14,7 +15,7 @@
     <div class="orb orb-3"></div>
   </div>
 
-  <!-- Lớp kéo thả tệp ảnh -->
+  <!-- Lớp kéo thả file ảnh -->
   <div id="dropOverlay" class="drop-overlay hidden">
     <div class="drop-card glass">
       <svg class="drop-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -29,15 +30,23 @@
 
   <!-- Khung ứng dụng chính -->
   <div class="app-shell">
+    <!-- Thanh menu kiểu desktop dành riêng cho Windows / Linux (ẩn tự động trên macOS đã có menu bar hệ thống) -->
+    <nav id="winMenuBar" class="win-menubar hidden" role="menubar" aria-label="Menu ứng dụng">
+      <button type="button" class="win-menu-btn" data-menu="file" role="menuitem" aria-haspopup="true">File</button>
+      <button type="button" class="win-menu-btn" data-menu="edit" role="menuitem" aria-haspopup="true">Chỉnh sửa</button>
+      <button type="button" class="win-menu-btn" data-menu="view" role="menuitem" aria-haspopup="true">Hiển thị</button>
+      <button type="button" class="win-menu-btn" data-menu="help" role="menuitem" aria-haspopup="true">Trợ giúp</button>
+    </nav>
+
     <!-- Thanh công cụ nổi phong cách macOS 27 -->
     <header class="topbar">
-      <!-- Cụm giữa ứng dụng: Chuyển chế độ Chỉnh sửa ảnh / Ghép PDF -->
+      <!-- Cụm giữa ứng dụng: Chuyển chế độ Chỉnh sửa ảnh / Ghép ảnh -->
       <div class="center-cluster">
         <div class="glass-capsule segmented-shell">
           <div class="segmented" id="modeSegmented">
             <div class="seg-thumb" id="segThumb"></div>
             <button class="seg-btn active" data-mode="edit">Chỉnh sửa ảnh</button>
-            <button class="seg-btn" data-mode="pdf">Ghép PDF</button>
+            <button class="seg-btn" data-mode="pdf">Ghép ảnh</button>
           </div>
         </div>
       </div>
@@ -64,10 +73,10 @@
           <span>Ảnh gốc</span>
         </button>
         <span class="capsule-sep"></span>
-        <button id="btnSave" class="pill-btn" title="Lưu ghi đè lên tệp gốc (⌘S / Ctrl+S)" disabled>
+        <button id="btnSave" class="pill-btn" title="Lưu ghi đè lên file gốc (⌘S / Ctrl+S)" disabled>
           <span>Save</span>
         </button>
-        <button id="btnSaveAs" class="pill-btn" title="Lưu thành tệp mới (⌘⇧S / Ctrl+Shift+S)" disabled>
+        <button id="btnSaveAs" class="pill-btn" title="Lưu thành file mới (⌘⇧S / Ctrl+Shift+S)" disabled>
           <span>Save As</span>
         </button>
         <span class="capsule-sep"></span>
@@ -85,13 +94,13 @@
       </div>
     </header>
 
-    <!-- Vùng làm việc chính: Cột sắp xếp PDF bên trái (khi ở Ghép PDF) + Trung tâm (Xem trước) + Bảng công cụ phải -->
+    <!-- Vùng làm việc chính: Cột sắp xếp ảnh bên trái (khi ở Ghép ảnh) + Trung tâm (Xem trước) + Bảng công cụ phải -->
     <main class="workspace">
-      <!-- Cột sắp xếp thứ tự ảnh dạng lưới dọc 2 × n bên trái (chỉ hiện ở màn hình Ghép PDF) -->
+      <!-- Cột sắp xếp thứ tự ảnh dạng lưới dọc 2 × n bên trái (chỉ hiện ở màn hình Ghép ảnh) -->
       <aside id="pdfOrderWrap" class="floating-panel pdf-order-sidebar glass hidden">
         <div class="panel-header pdf-order-header">
           <div class="pdf-order-title-group">
-            <span class="panel-heading">THỨ TỰ GHÉP PDF</span>
+            <span class="panel-heading">THỨ TỰ GHÉP ẢNH</span>
             <span id="pdfOrderCount" class="pdf-order-count">0 ảnh</span>
           </div>
           <button type="button" id="btnPdfAddImages" class="pdf-add-hdr-btn" title="Thêm ảnh từ mục Chỉnh sửa ảnh">+ Thêm</button>
@@ -142,7 +151,7 @@
 
           <div id="compareBadge" class="floating-badge glass hidden">ĐANG XEM ẢNH GỐC</div>
 
-          <!-- Thanh phân trang nổi trên cùng ở chế độ Ghép PDF -->
+          <!-- Thanh phân trang nổi trên cùng ở chế độ Ghép ảnh -->
           <div id="pdfTopPager" class="pdf-top-pager glass-capsule hidden">
             <button id="btnPdfPrevPage" class="icon-btn sm-icon" title="Trang trước">◀</button>
             <span id="pdfPageLabel" class="pdf-page-label">Trang 1 / 1</span>
@@ -297,7 +306,7 @@
           </details>
         </div>
 
-        <!-- BẢNG GHÉP & XUẤT PDF -->
+        <!-- BẢNG GHÉP ẢNH & IN / XUẤT PDF -->
         <div id="pdfInspectorBody" class="inspector-scroll hidden">
           <!-- Bố cục 1, 2, 4, 6 ảnh/trang -->
           <div class="insp-section">
@@ -400,30 +409,33 @@
 
           <div class="insp-divider"></div>
 
-          <!-- Nút Save as PDF -->
+          <!-- Nút Print to ... -->
           <div class="insp-section">
-            <button id="btnExportPdf" class="accent-pill-btn full lg" disabled>Save as PDF</button>
+            <button id="btnExportPdf" class="accent-pill-btn full lg" disabled>Print to ...</button>
           </div>
         </div>
       </aside>
     </main>
 
-    <!-- Thanh trạng thái đường dẫn tệp ở dưới cùng ứng dụng -->
+    <!-- Thanh trạng thái đường dẫn file ở dưới cùng ứng dụng -->
     <footer id="statusBar" class="status-bar">
-      <div class="status-path-wrap" id="statusPathWrap" title="Nhấp để sao chép đường dẫn tệp">
+      <div class="status-path-wrap" id="statusPathWrap" title="Nhấp để sao chép đường dẫn file">
         <svg class="status-path-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
         </svg>
-        <span id="statusPath" class="status-path">Chưa mở tệp ảnh nào</span>
+        <span id="statusPath" class="status-path">Chưa mở file ảnh nào</span>
       </div>
       <span id="statusInfo" class="status-info"></span>
     </footer>
   </div>
 
+  <!-- Menu thả xuống của thanh menu Windows -->
+  <div id="winMenuDropdown" class="ctx-menu glass win-menu-dropdown hidden" role="menu"></div>
+
   <!-- Menu chuột phải phong cách macOS 27 khi nhấp chuột phải lên hình -->
   <div id="imgContextMenu" class="ctx-menu glass hidden" role="menu"></div>
 
-  <!-- Hộp thoại xác nhận lưu ghi đè tệp gốc -->
+  <!-- Hộp thoại xác nhận lưu ghi đè file gốc -->
   <div id="confirmModalBackdrop" class="modal-backdrop hidden">
     <div class="modal-sheet glass compact-modal" role="dialog" aria-modal="true">
       <div class="modal-header">
@@ -441,18 +453,18 @@
     </div>
   </div>
 
-  <!-- Hộp thoại đổi tên tệp ảnh -->
+  <!-- Hộp thoại đổi tên file ảnh -->
   <div id="renameModalBackdrop" class="modal-backdrop hidden">
     <div class="modal-sheet glass compact-modal" role="dialog" aria-modal="true">
       <div class="modal-header">
         <div>
-          <h2>Đổi tên tệp ảnh</h2>
-          <p id="renameSub" class="modal-sub">Nhập tên mới cho tệp ảnh (giữ nguyên phần mở rộng nếu không nhập)</p>
+          <h2>Đổi tên file ảnh</h2>
+          <p id="renameSub" class="modal-sub">Nhập tên mới cho file ảnh (giữ nguyên phần mở rộng nếu không nhập)</p>
         </div>
         <button id="btnCloseRename" class="mini-icon-btn" title="Đóng">✕</button>
       </div>
       <div class="modal-body">
-        <input id="inpRename" type="text" class="mac-input" placeholder="Nhập tên tệp mới…" autocomplete="off" />
+        <input id="inpRename" type="text" class="mac-input" placeholder="Nhập tên file mới…" autocomplete="off" />
       </div>
       <div class="modal-footer">
         <button type="button" id="btnCancelRename" class="pill-btn">Hủy</button>
@@ -463,12 +475,12 @@
     </div>
   </div>
 
-  <!-- Hộp thoại thêm ảnh từ mục Chỉnh sửa ảnh vào cột ghép PDF -->
+  <!-- Hộp thoại thêm ảnh từ mục Chỉnh sửa ảnh vào cột ghép ảnh -->
   <div id="pdfAddModalBackdrop" class="modal-backdrop hidden">
     <div class="modal-sheet glass pdf-add-modal" role="dialog" aria-modal="true">
       <div class="modal-header">
         <div>
-          <h2>Thêm ảnh vào ghép PDF</h2>
+          <h2>Thêm ảnh vào ghép ảnh</h2>
           <p id="pdfAddSub" class="modal-sub">Chọn thêm ảnh có sẵn từ mục Chỉnh sửa ảnh</p>
         </div>
         <button id="btnClosePdfAdd" class="mini-icon-btn" title="Đóng">✕</button>
@@ -480,11 +492,94 @@
         <button type="button" id="btnPdfAddSelectAll" class="pill-btn">Chọn tất cả</button>
         <div class="modal-footer-right">
           <button type="button" id="btnCancelPdfAdd" class="pill-btn">Hủy</button>
-          <button type="button" id="btnConfirmPdfAdd" class="accent-pill-btn" disabled>Thêm vào PDF</button>
+          <button type="button" id="btnConfirmPdfAdd" class="accent-pill-btn" disabled>Thêm vào danh sách</button>
         </div>
       </div>
     </div>
   </div>
+
+  <!-- Hộp thoại Print to ... (In trực tiếp ra máy in hoặc Lưu dưới dạng PDF) -->
+  <div id="printToModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-sheet glass print-to-modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <h2>Print to ...</h2>
+          <p id="printToSub" class="modal-sub">Chọn in trực tiếp ra máy in hoặc lưu dưới dạng file PDF</p>
+        </div>
+        <button id="btnClosePrintTo" class="mini-icon-btn" title="Đóng">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="print-options">
+          <button type="button" id="btnPrintDirect" class="print-option-card">
+            <span class="print-option-icon print-icon-printer" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 6 2 18 2 18 9"/>
+                <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/>
+                <rect x="6" y="14" width="12" height="8"/>
+              </svg>
+            </span>
+            <span class="print-option-text">
+              <strong>In trực tiếp ra máy in</strong>
+              <small>Mở hộp thoại máy in của hệ thống để chọn máy in, số bản và in ngay</small>
+            </span>
+            <span class="print-option-chevron" aria-hidden="true">›</span>
+          </button>
+
+          <button type="button" id="btnPrintSavePdf" class="print-option-card">
+            <span class="print-option-icon print-icon-pdf" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                <polyline points="14 2 14 8 20 8"/>
+                <line x1="12" y1="18" x2="12" y2="12"/>
+                <polyline points="9 15 12 18 15 15"/>
+              </svg>
+            </span>
+            <span class="print-option-text">
+              <strong>Lưu dưới dạng file PDF</strong>
+              <small>Chọn thư mục và đặt tên file PDF để lưu trữ trên máy tính</small>
+            </span>
+            <span class="print-option-chevron" aria-hidden="true">›</span>
+          </button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <div class="modal-footer-right">
+          <button type="button" id="btnCancelPrintTo" class="pill-btn">Hủy</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hộp thoại Giới thiệu PicCrop (dành cho thanh menu Windows) -->
+  <div id="aboutModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-sheet glass compact-modal about-modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div class="about-head">
+          <img src="/icon.png" class="about-app-icon" alt="PicCrop" />
+          <div>
+            <h2 id="aboutTitle">PicCrop</h2>
+            <p id="aboutVersion" class="modal-sub">Phiên bản 1.0.0</p>
+          </div>
+        </div>
+        <button id="btnCloseAbout" class="mini-icon-btn" title="Đóng">✕</button>
+      </div>
+      <div class="modal-body about-body">
+        <p>Ứng dụng desktop Crop ảnh tự động, chỉnh 4 góc có kính lúp, tối ưu tài liệu và ghép ảnh / in trực tiếp hoặc lưu PDF bố cục 1, 2, 4, 6 ảnh/trang.</p>
+        <div class="about-meta">
+          <div><strong>Tác giả:</strong> <span id="aboutAuthor">Lưu Thành Trung</span></div>
+          <div><strong>Email:</strong> <span id="aboutEmail">trunglt@co-opbank.vn</span></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <div class="modal-footer-right">
+          <button type="button" id="btnOkAbout" class="accent-pill-btn">Đóng</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Khung in ẩn dùng cho hộp thoại in hệ thống trên Windows / WebView -->
+  <iframe id="printFrame" class="print-frame-hidden" title="PicCrop Print" aria-hidden="true"></iframe>
 
   <!-- Thông báo nổi -->
   <div id="toast" class="toast glass hidden"></div>

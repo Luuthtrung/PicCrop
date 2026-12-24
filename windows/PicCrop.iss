@@ -52,20 +52,32 @@ Root: HKCU; Subkey: "Software\Classes\Applications\{#MyAppExeName}\shell\open\co
 Root: HKCU; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedTypes"; ValueType: string; ValueName: ".png"; ValueData: ""; Tasks: associateimages
 Root: HKCU; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedTypes"; ValueType: string; ValueName: ".jpg"; ValueData: ""; Tasks: associateimages
 Root: HKCU; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedTypes"; ValueType: string; ValueName: ".jpeg"; ValueData: ""; Tasks: associateimages
+Root: HKCU; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedTypes"; ValueType: string; ValueName: ".jfif"; ValueData: ""; Tasks: associateimages
+Root: HKCU; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedTypes"; ValueType: string; ValueName: ".heic"; ValueData: ""; Tasks: associateimages
+Root: HKCU; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedTypes"; ValueType: string; ValueName: ".heif"; ValueData: ""; Tasks: associateimages
+Root: HKCU; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedTypes"; ValueType: string; ValueName: ".avif"; ValueData: ""; Tasks: associateimages
 Root: HKCU; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedTypes"; ValueType: string; ValueName: ".webp"; ValueData: ""; Tasks: associateimages
 Root: HKCU; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedTypes"; ValueType: string; ValueName: ".bmp"; ValueData: ""; Tasks: associateimages
 Root: HKCU; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedTypes"; ValueType: string; ValueName: ".tif"; ValueData: ""; Tasks: associateimages
 Root: HKCU; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedTypes"; ValueType: string; ValueName: ".tiff"; ValueData: ""; Tasks: associateimages
+Root: HKCU; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedTypes"; ValueType: string; ValueName: ".gif"; ValueData: ""; Tasks: associateimages
+Root: HKCU; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedTypes"; ValueType: string; ValueName: ".jp2"; ValueData: ""; Tasks: associateimages
 
 Root: HKCU; Subkey: "Software\PicCrop\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey; Tasks: associateimages
-Root: HKCU; Subkey: "Software\PicCrop\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Crop ảnh tự động, tối ưu tài liệu và Save as PDF offline"; Tasks: associateimages
+Root: HKCU; Subkey: "Software\PicCrop\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Crop ảnh tự động, tối ưu tài liệu và ghép ảnh / Print to ... offline"; Tasks: associateimages
 Root: HKCU; Subkey: "Software\PicCrop\Capabilities\FileAssociations"; ValueType: string; ValueName: ".png"; ValueData: "PicCrop.Image"; Tasks: associateimages
 Root: HKCU; Subkey: "Software\PicCrop\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpg"; ValueData: "PicCrop.Image"; Tasks: associateimages
 Root: HKCU; Subkey: "Software\PicCrop\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpeg"; ValueData: "PicCrop.Image"; Tasks: associateimages
+Root: HKCU; Subkey: "Software\PicCrop\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jfif"; ValueData: "PicCrop.Image"; Tasks: associateimages
+Root: HKCU; Subkey: "Software\PicCrop\Capabilities\FileAssociations"; ValueType: string; ValueName: ".heic"; ValueData: "PicCrop.Image"; Tasks: associateimages
+Root: HKCU; Subkey: "Software\PicCrop\Capabilities\FileAssociations"; ValueType: string; ValueName: ".heif"; ValueData: "PicCrop.Image"; Tasks: associateimages
+Root: HKCU; Subkey: "Software\PicCrop\Capabilities\FileAssociations"; ValueType: string; ValueName: ".avif"; ValueData: "PicCrop.Image"; Tasks: associateimages
 Root: HKCU; Subkey: "Software\PicCrop\Capabilities\FileAssociations"; ValueType: string; ValueName: ".webp"; ValueData: "PicCrop.Image"; Tasks: associateimages
 Root: HKCU; Subkey: "Software\PicCrop\Capabilities\FileAssociations"; ValueType: string; ValueName: ".bmp"; ValueData: "PicCrop.Image"; Tasks: associateimages
 Root: HKCU; Subkey: "Software\PicCrop\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tif"; ValueData: "PicCrop.Image"; Tasks: associateimages
 Root: HKCU; Subkey: "Software\PicCrop\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tiff"; ValueData: "PicCrop.Image"; Tasks: associateimages
+Root: HKCU; Subkey: "Software\PicCrop\Capabilities\FileAssociations"; ValueType: string; ValueName: ".gif"; ValueData: "PicCrop.Image"; Tasks: associateimages
+Root: HKCU; Subkey: "Software\PicCrop\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jp2"; ValueData: "PicCrop.Image"; Tasks: associateimages
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "PicCrop"; ValueData: "Software\PicCrop\Capabilities"; Flags: uninsdeletevalue; Tasks: associateimages
 
 Root: HKCU; Subkey: "Software\Classes\PicCrop.Image"; ValueType: string; ValueData: "PicCrop Image"; Flags: uninsdeletekey; Tasks: associateimages

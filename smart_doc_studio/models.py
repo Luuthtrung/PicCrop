@@ -40,7 +40,7 @@ class SessionImageStore:
         self._temp_dir: Optional[str] = None
         self._ram_lru: "OrderedDict[str, Image.Image]" = OrderedDict()
         self._disk_files: Dict[str, str] = {}
-        self._ext_sources: Dict[str, str] = {}  # ref -> đường dẫn tệp gốc trên đĩa (chưa cần ghi bản sao)
+        self._ext_sources: Dict[str, str] = {}  # ref -> đường dẫn file gốc trên đĩa (chưa cần ghi bản sao)
         atexit.register(self.cleanup)
 
     def _ensure_dir(self) -> str:
@@ -56,7 +56,7 @@ class SessionImageStore:
             del evicted
 
     def register_external(self, file_path: str, img: Optional[Image.Image] = None) -> str:
-        """Đăng ký ảnh đọc trực tiếp từ tệp gốc trên đĩa (0 MB RAM khi chưa chỉnh sửa)."""
+        """Đăng ký ảnh đọc trực tiếp từ file gốc trên đĩa (0 MB RAM khi chưa chỉnh sửa)."""
         ref = f"ext_{uuid.uuid4().hex[:12]}"
         with self._lock:
             self._ext_sources[ref] = file_path
@@ -77,7 +77,7 @@ class SessionImageStore:
         return ref
 
     def materialize_external(self, ref: str) -> str:
-        """Nếu ref đang trỏ tới tệp gốc trên đĩa sắp bị ghi đè, sao lưu vào kho tạm trước khi ghi đè."""
+        """Nếu ref đang trỏ tới file gốc trên đĩa sắp bị ghi đè, sao lưu vào kho tạm trước khi ghi đè."""
         with self._lock:
             if ref not in self._ext_sources:
                 return ref
@@ -98,9 +98,9 @@ class SessionImageStore:
             with Image.open(disk_path) as im:
                 rgb = im.convert("RGB")
         elif ext_path and os.path.isfile(ext_path):
-            with Image.open(ext_path) as im:
-                im = ImageOps.exif_transpose(im)
-                rgb = im.convert("RGB")
+            from .processor import load_image
+
+            rgb = load_image(ext_path)
         else:
             raise FileNotFoundError(f"Không tìm thấy dữ liệu ảnh tạm: {ref}")
 
@@ -294,7 +294,7 @@ class ImageDocument:
         )
 
     def ensure_original_preserved_before_overwrite(self) -> None:
-        """Gọi trước khi ghi đè lên tệp gốc để 'Ảnh gốc' vẫn khôi phục được bản gốc ban đầu."""
+        """Gọi trước khi ghi đè lên file gốc để 'Ảnh gốc' vẫn khôi phục được bản gốc ban đầu."""
         old_ref = self._orig_ref
         new_ref = self._store.materialize_external(old_ref)
         if new_ref != old_ref:
@@ -436,7 +436,7 @@ class ImageDocument:
         return True
 
     def dispose(self) -> None:
-        """Giải phóng ngay toàn bộ tệp tạm & RAM khi xóa ảnh khỏi phiên."""
+        """Giải phóng ngay toàn bộ file tạm & RAM khi xóa ảnh khỏi phiên."""
         refs = list(self._referenced_refs())
         self.undo_stack.clear()
         self.redo_stack.clear()

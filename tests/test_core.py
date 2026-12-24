@@ -301,7 +301,7 @@ class TestImageProcessor(unittest.TestCase):
         self.assertTrue(set(np.unique(np.array(bw)).tolist()).issubset({0, 255}))
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            for ext in (".png", ".jpg", ".webp", ".bmp", ".tiff"):
+            for ext in (".png", ".jpg", ".jfif", ".webp", ".bmp", ".tiff", ".gif", ".jp2", ".tga", ".ppm"):
                 path = os.path.join(tmpdir, f"sample{ext}")
                 saved = save_image(doc, path, quality=90)
                 self.assertEqual(load_image(saved).size, doc.size)
@@ -462,10 +462,17 @@ class TestOfflineDesktopServerAPI(unittest.TestCase):
         res_redo = self._post_json("/api/edit", {"op": "redo"})
         self.assertIsNone(res_redo["documents"][0]["activeDocMode"])
 
-        # Kiểm tra xem trước & xuất PDF 4 ảnh/trang
+        # Kiểm tra xem trước & chuẩn bị in (Print to ...) 4 ảnh/trang
         prev = self._post_json("/api/pdf/preview", {"imagesPerPage": 4, "pageSize": "A4", "orientation": "portrait"})
         self.assertEqual(prev["totalPages"], 1)
         self.assertTrue(prev["imageDataUrl"].startswith("data:image/jpeg;base64,"))
+
+        prep = self._post_json("/api/pdf/prepare-print", {"imagesPerPage": 4, "pageSize": "A4", "orientation": "portrait", "dpi": 120})
+        self.assertEqual(prep["pageCount"], 1)
+        self.assertTrue(os.path.isfile(prep["pdfPath"]))
+        self.assertIn(b"print-page", self._get(prep["printViewUrl"]))
+        page_jpg = self._get(f"/api/pdf/print-page/{prep['printToken']}/0")
+        self.assertTrue(page_jpg.startswith(b"\xff\xd8"))
 
         with tempfile.TemporaryDirectory() as tmpdir:
             pdf_path = os.path.join(tmpdir, "api_export.pdf")
@@ -552,11 +559,26 @@ class TestOfflineDesktopServerAPI(unittest.TestCase):
             self.assertEqual(st_del["documents"][0]["id"], ids[2])
             self.assertTrue(os.path.isfile(os.path.join(folder, "c.png")))
 
-            # Kiểm tra xóa trực tiếp tệp gốc khỏi máy tính (/api/delete-files)
-            st_disk_del = self._post_json("/api/delete-files", {"ids": [ids[2]]})
+            # Kiểm tra chuyển file gốc vào Thùng rác (/api/delete-files -> gọi move_to_trash thay vì xóa vĩnh viễn)
+            import shutil as _shutil
+            from unittest import mock as _mock
+            import smart_doc_studio.server as _srv_mod
+
+            mock_trash_dir = os.path.join(tmpdir, "mock_trash")
+            os.makedirs(mock_trash_dir, exist_ok=True)
+            trashed_paths = []
+
+            def _fake_trash(p: str) -> None:
+                trashed_paths.append(p)
+                _shutil.move(p, os.path.join(mock_trash_dir, os.path.basename(p)))
+
+            with _mock.patch.object(_srv_mod, "move_to_trash", side_effect=_fake_trash):
+                st_disk_del = self._post_json("/api/delete-files", {"ids": [ids[2]]})
             self.assertEqual(st_disk_del["deletedFromDisk"], 1)
             self.assertEqual(len(st_disk_del["documents"]), 0)
             self.assertFalse(os.path.exists(os.path.join(folder, "c.png")))
+            self.assertEqual(len(trashed_paths), 1)
+            self.assertTrue(os.path.isfile(os.path.join(mock_trash_dir, "c.png")))
 
 
 class TestVisionAICrop(unittest.TestCase):

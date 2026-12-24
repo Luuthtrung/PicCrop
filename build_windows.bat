@@ -24,7 +24,7 @@ call .venv_win_build\Scripts\activate.bat
 
 echo [2/3] Cai dat thu vien toi gian (dung opencv-python-headless de giam ~30MB)...
 python -m pip install --upgrade pip >nul
-pip install pillow numpy opencv-python-headless pywebview pyinstaller
+pip install pillow pillow-heif numpy opencv-python-headless pywebview pyinstaller
 
 echo [3/3] Bien dich PicCrop.exe & tao bo cai dat Windows...
 python build.py

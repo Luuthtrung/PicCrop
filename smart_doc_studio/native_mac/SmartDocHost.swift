@@ -1,12 +1,13 @@
 import AppKit
 import CoreServices
 import Foundation
+import PDFKit
 import UniformTypeIdentifiers
 import WebKit
 
 /// Native macOS 27 AppKit + WKWebView Desktop Host for SmartDoc Studio.
 /// Provides real macOS traffic lights integrated into the toolbar, true NSVisualEffectView
-/// vibrancy, native macOS Menu Bar (Tệp / Chỉnh sửa / Hiển thị / Cửa sổ), custom Dock icon,
+/// vibrancy, native macOS Menu Bar (File / Chỉnh sửa / Hiển thị / Cửa sổ), custom Dock icon,
 /// and native JS <-> AppKit bridge (appearance sync, window dragging).
 final class SmartDocWindow: NSWindow {
     override var canBecomeKey: Bool { true }
@@ -40,6 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     private var pendingTerminateReply = false
     private var webViewReady = false
     private var pendingOpenPaths: [String] = []
+    private var activePrintDoc: PDFDocument?
+    private var activePrintTempPath: String?
 
     init(url: URL?) {
         self.targetURL = url
@@ -462,6 +465,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
                 let defaultName = (body["defaultName"] as? String) ?? "PicCrop.pdf"
                 let initialDir = body["initialDir"] as? String
                 self.presentNativeSavePdfPanel(defaultName: defaultName, initialDir: initialDir)
+            case "printPdf":
+                if let pdfPath = body["pdfPath"] as? String, !pdfPath.isEmpty {
+                    let pageSize = (body["pageSize"] as? String) ?? "A4"
+                    let orientation = (body["orientation"] as? String) ?? "portrait"
+                    self.presentNativePrintPdf(pdfPath: pdfPath, pageSize: pageSize, orientation: orientation)
+                }
             default:
                 break
             }
@@ -493,9 +502,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         window.makeKeyAndOrderFront(nil)
 
         let panel = NSSavePanel()
-        panel.title = "Save as PDF"
-        panel.prompt = "Save as PDF"
-        panel.nameFieldLabel = "Tên tệp:"
+        panel.title = "Lưu dưới dạng PDF"
+        panel.prompt = "Lưu PDF"
+        panel.nameFieldLabel = "Tên file:"
         panel.nameFieldStringValue = defaultName.isEmpty ? "PicCrop.pdf" : defaultName
         panel.allowedContentTypes = [.pdf]
         panel.canCreateDirectories = true
@@ -511,7 +520,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             self.webView.evaluateJavaScript("window.__onNativeSavePdfPath?.(\(jsonStr)[0]);", completionHandler: nil)
         }
 
-        // Đặt con trỏ & chọn sẵn phần tên tệp (trước .pdf) ngay lập tức để người dùng gõ tên mới luôn
+        // Đặt con trỏ & chọn sẵn phần tên file (trước .pdf) ngay lập tức để người dùng gõ tên mới luôn
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
             panel.makeKeyAndOrderFront(nil)
             if let field = Self.findSaveNameTextField(in: panel.contentView) {
@@ -539,7 +548,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         return nil
     }
 
-    // MARK: - Mở tệp ảnh trực tiếp từ Finder / Kéo vào Dock / Trình xem ảnh mặc định
+    private func presentNativePrintPdf(pdfPath: String, pageSize: String, orientation: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+
+        let url = URL(fileURLWithPath: pdfPath)
+        guard let doc = PDFDocument(url: url) else {
+            webView.evaluateJavaScript("window.__onNativePrintDone?.(false, 'Không đọc được file in tạm thời.');", completionHandler: nil)
+            return
+        }
+
+        let printInfo = (NSPrintInfo.shared.copy() as? NSPrintInfo) ?? NSPrintInfo()
+        let paperPts: NSSize
+        switch pageSize.uppercased() {
+        case "LETTER":
+            paperPts = NSSize(width: 612.0, height: 792.0)
+        case "A5":
+            paperPts = NSSize(width: 419.53, height: 595.28)
+        case "LEGAL":
+            paperPts = NSSize(width: 612.0, height: 1008.0)
+        default: // A4
+            paperPts = NSSize(width: 595.28, height: 841.89)
+        }
+        printInfo.paperSize = paperPts
+        printInfo.orientation = (orientation.lowercased() == "landscape") ? .landscape : .portrait
+        printInfo.topMargin = 0
+        printInfo.bottomMargin = 0
+        printInfo.leftMargin = 0
+        printInfo.rightMargin = 0
+        printInfo.horizontalPagination = .fit
+        printInfo.verticalPagination = .fit
+        printInfo.isHorizontallyCentered = true
+        printInfo.isVerticallyCentered = true
+
+        guard let op = doc.printOperation(for: printInfo, scalingMode: .pageScaleToFit, autoRotate: true) else {
+            webView.evaluateJavaScript("window.__onNativePrintDone?.(false, 'Không khởi tạo được hộp thoại in hệ thống.');", completionHandler: nil)
+            return
+        }
+
+        op.showsPrintPanel = true
+        op.showsProgressPanel = true
+        op.jobTitle = "PicCrop"
+        self.activePrintDoc = doc
+        self.activePrintTempPath = pdfPath
+        op.runModal(
+            for: window,
+            delegate: self,
+            didRun: #selector(printOperationDidRun(_:success:contextInfo:)),
+            contextInfo: nil
+        )
+    }
+
+    @objc private func printOperationDidRun(_ op: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
+        let tempPath = activePrintTempPath
+        activePrintDoc = nil
+        activePrintTempPath = nil
+        if let p = tempPath {
+            try? FileManager.default.removeItem(atPath: p)
+        }
+        let okStr = success ? "true" : "false"
+        webView?.evaluateJavaScript("window.__onNativePrintDone?.(\(okStr));", completionHandler: nil)
+    }
+
+    // MARK: - Mở file ảnh trực tiếp từ Finder / Kéo vào Dock / Trình xem ảnh mặc định
 
     func application(_ sender: NSApplication, openFile filename: String) -> Bool {
         handleExternalOpenPaths([filename])
@@ -614,10 +685,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         appMenu.addItem(withTitle: "Thoát PicCrop", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
 
-        // 2. Tệp (File)
+        // 2. File
         let fileMenuItem = NSMenuItem()
         mainMenu.addItem(fileMenuItem)
-        let fileMenu = NSMenu(title: "Tệp")
+        let fileMenu = NSMenu(title: "File")
         fileMenu.addItem(withTitle: "Mở ảnh…", action: #selector(menuOpen), keyEquivalent: "o")
         let addItem = fileMenu.addItem(withTitle: "Thêm ảnh vào danh sách…", action: #selector(menuAdd), keyEquivalent: "O")
         addItem.keyEquivalentModifierMask = [.command, .shift]
@@ -625,10 +696,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         fileMenu.addItem(withTitle: "Save", action: #selector(menuSave), keyEquivalent: "s")
         let saveAs = fileMenu.addItem(withTitle: "Save As…", action: #selector(menuSaveAs), keyEquivalent: "S")
         saveAs.keyEquivalentModifierMask = [.command, .shift]
-        fileMenu.addItem(withTitle: "Đổi tên tệp ảnh… (F2)", action: #selector(menuRename), keyEquivalent: "r")
-        fileMenu.addItem(withTitle: "Xóa khỏi máy tính…", action: #selector(menuDeleteFromComputer), keyEquivalent: "\u{8}")
+        fileMenu.addItem(withTitle: "Đổi tên file ảnh… (F2)", action: #selector(menuRename), keyEquivalent: "r")
+        fileMenu.addItem(withTitle: "Chuyển vào Thùng rác…", action: #selector(menuDeleteFromComputer), keyEquivalent: "\u{8}")
         fileMenu.addItem(NSMenuItem.separator())
-        fileMenu.addItem(withTitle: "Save as PDF…", action: #selector(menuExportPdf), keyEquivalent: "e")
+        fileMenu.addItem(withTitle: "Print to ...", action: #selector(menuExportPdf), keyEquivalent: "p")
         fileMenu.addItem(NSMenuItem.separator())
         fileMenu.addItem(withTitle: "Đóng cửa sổ", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         fileMenuItem.submenu = fileMenu
@@ -680,11 +751,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         let utis: [(String, String)] = [
             ("public.jpeg", "JPEG"),
             ("public.png", "PNG"),
+            ("public.heic", "HEIC"),
+            ("public.heif", "HEIF"),
+            ("public.avif", "AVIF"),
             ("org.webmproject.webp", "WEBP"),
             ("public.tiff", "TIFF"),
             ("com.microsoft.bmp", "BMP"),
-            ("public.heic", "HEIC"),
-            ("public.heif", "HEIF"),
+            ("com.compuserve.gif", "GIF"),
+            ("public.jpeg-2000", "JP2"),
+            ("com.microsoft.ico", "ICO"),
         ]
         var okNames: [String] = []
         var failNames: [String] = []
@@ -709,7 +784,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             if !okNames.isEmpty {
                 detail += "Đã đặt thành công: \(okNames.joined(separator: ", ")).\n\n"
             }
-            detail += "Với \(failNames.joined(separator: ", ")), hãy nhấp chuột phải vào 1 tệp ảnh trong Finder → Lấy thông tin (⌘I) → mục \"Mở bằng\" chọn PicCrop → nhấn \"Thay đổi tất cả…\"."
+            detail += "Với \(failNames.joined(separator: ", ")), hãy nhấp chuột phải vào 1 file ảnh trong Finder → Lấy thông tin (⌘I) → mục \"Mở bằng\" chọn PicCrop → nhấn \"Thay đổi tất cả…\"."
             alert.informativeText = detail
         }
         alert.addButton(withTitle: "OK")
@@ -724,7 +799,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         let alert = NSAlert()
         alert.messageText = "PicCrop"
         alert.informativeText = """
-        Ứng dụng desktop Crop ảnh tự động, chỉnh 4 góc có kính lúp, tối ưu tài liệu và ghép xuất PDF bố cục 1, 2, 4, 6 ảnh/trang.
+        Ứng dụng desktop Crop ảnh tự động, chỉnh 4 góc có kính lúp, tối ưu tài liệu và ghép ảnh / in trực tiếp hoặc lưu PDF bố cục 1, 2, 4, 6 ảnh/trang.
 
         Tác giả: Lưu Thành Trung
         Email: trunglt@co-opbank.vn
@@ -830,6 +905,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     }
 
     private func makeAppIcon() -> NSImage {
+        let fm = FileManager.default
+        var candidates: [URL] = []
+        if let resURL = Bundle.main.resourceURL {
+            candidates.append(resURL.appendingPathComponent("PicCrop.icns"))
+            candidates.append(resURL.appendingPathComponent("app/smart_doc_studio/assets/PicCrop.png"))
+        }
+        // Chế độ chạy phát triển trực tiếp từ smart_doc_studio/native_mac/PicCrop.app
+        let bundleDir = Bundle.main.bundleURL.deletingLastPathComponent()
+        candidates.append(bundleDir.deletingLastPathComponent().appendingPathComponent("assets/PicCrop.png"))
+        for url in candidates {
+            if fm.fileExists(atPath: url.path), let img = NSImage(contentsOf: url) {
+                return img
+            }
+        }
         return AppDelegate.renderAppIcon(pixelSize: 512)
     }
 }

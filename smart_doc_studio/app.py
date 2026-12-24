@@ -45,6 +45,8 @@ MAC_INFO_PLIST_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
     <string>{version}</string>
     <key>CFBundleExecutable</key>
     <string>PicCrop</string>
+    <key>CFBundleIconFile</key>
+    <string>PicCrop</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>LSMinimumSystemVersion</key>
@@ -69,7 +71,31 @@ MAC_INFO_PLIST_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
                 <string>com.microsoft.bmp</string>
                 <string>public.heic</string>
                 <string>public.heif</string>
+                <string>public.avif</string>
+                <string>com.compuserve.gif</string>
+                <string>public.jpeg-2000</string>
+                <string>com.microsoft.ico</string>
                 <string>public.image</string>
+            </array>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>png</string>
+                <string>jpg</string>
+                <string>jpeg</string>
+                <string>jfif</string>
+                <string>heic</string>
+                <string>heif</string>
+                <string>hif</string>
+                <string>avif</string>
+                <string>webp</string>
+                <string>bmp</string>
+                <string>tif</string>
+                <string>tiff</string>
+                <string>gif</string>
+                <string>jp2</string>
+                <string>j2k</string>
+                <string>ico</string>
+                <string>tga</string>
             </array>
         </dict>
     </array>
@@ -118,6 +144,8 @@ def ensure_native_macos_host() -> Optional[str]:
                 "AppKit",
                 "-framework",
                 "CoreServices",
+                "-framework",
+                "PDFKit",
                 "-framework",
                 "WebKit",
                 SWIFT_SOURCE,
@@ -276,7 +304,7 @@ def main(argv: Optional[list[str]] = None) -> None:
                         return False
                     if choice is True:
                         need_folder = any(not d.file_path for d in dirty_docs)
-                        folder = native_choose_folder_dialog("Chọn thư mục lưu các ảnh chưa có tệp gốc") if need_folder else None
+                        folder = native_choose_folder_dialog("Chọn thư mục lưu các ảnh chưa có file gốc") if need_folder else None
                         if need_folder and not folder:
                             return False
                         for idx, d in enumerate(dirty_docs):
@@ -305,6 +333,7 @@ def main(argv: Optional[list[str]] = None) -> None:
                 root.destroy()
 
         win.events.closing += _on_pywebview_closing
+        state.on_request_quit = win.destroy
         webview.start()
         server.shutdown()
         server.server_close()

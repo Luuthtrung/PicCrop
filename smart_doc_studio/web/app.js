@@ -1,9 +1,13 @@
 /* ==========================================================================
-   SmartDoc Studio — Giao diện macOS 27 Native, Menu chuột phải, Lưới thu phóng & Ghép PDF
+   PicCrop — Giao diện macOS 27 Native, Menu chuột phải, Lưới thu phóng & Ghép ảnh
    ========================================================================== */
 
 (() => {
   const state = {
+    platform: "",
+    version: "1.0.0",
+    author: "Lưu Thành Trung",
+    email: "trunglt@co-opbank.vn",
     documents: [],
     selectedIndex: -1,
     settings: { autoCropOnOpen: false, cropTolerance: 24, saveQuality: 100 },
@@ -52,6 +56,8 @@
   const $ = (id) => document.getElementById(id);
   const el = {
     dropOverlay: $("dropOverlay"),
+    winMenuBar: $("winMenuBar"),
+    winMenuDropdown: $("winMenuDropdown"),
     rightInspector: $("rightInspector"),
     btnToggleInspector: $("btnToggleInspector"),
     btnTheme: $("btnTheme"),
@@ -156,6 +162,20 @@
     btnPdfAddSelectAll: $("btnPdfAddSelectAll"),
     btnCancelPdfAdd: $("btnCancelPdfAdd"),
     btnConfirmPdfAdd: $("btnConfirmPdfAdd"),
+    printToModalBackdrop: $("printToModalBackdrop"),
+    printToSub: $("printToSub"),
+    btnClosePrintTo: $("btnClosePrintTo"),
+    btnCancelPrintTo: $("btnCancelPrintTo"),
+    btnPrintDirect: $("btnPrintDirect"),
+    btnPrintSavePdf: $("btnPrintSavePdf"),
+    aboutModalBackdrop: $("aboutModalBackdrop"),
+    aboutTitle: $("aboutTitle"),
+    aboutVersion: $("aboutVersion"),
+    aboutAuthor: $("aboutAuthor"),
+    aboutEmail: $("aboutEmail"),
+    btnCloseAbout: $("btnCloseAbout"),
+    btnOkAbout: $("btnOkAbout"),
+    printFrame: $("printFrame"),
     toast: $("toast"),
     busyPill: $("busyPill"),
     busyText: $("busyText"),
@@ -297,18 +317,18 @@
       },
       { sep: true },
       {
-        label: "Đổi tên tệp ảnh…",
+        label: "Đổi tên file ảnh…",
         shortcut: "F2",
         action: () => openRenameModal(doc),
       },
       {
         label: `Save${suffix}`,
-        shortcut: "⌘S",
+        shortcut: state.platform === "darwin" ? "⌘S" : "Ctrl+S",
         action: () => handleSaveOverwrite(),
       },
       {
         label: `Save As…${suffix}`,
-        shortcut: "⇧⌘S",
+        shortcut: state.platform === "darwin" ? "⇧⌘S" : "Ctrl+Shift+S",
         action: () => handleSaveAs(),
       },
       { sep: true },
@@ -325,7 +345,7 @@
         },
       },
       {
-        label: multiTarget ? `Xóa ${state.checkedIds.size} ảnh khỏi máy tính…` : "Xóa khỏi máy tính…",
+        label: multiTarget ? `Chuyển ${state.checkedIds.size} ảnh vào Thùng rác…` : "Chuyển vào Thùng rác…",
         shortcut: "⌘⌫",
         danger: true,
         action: () => {
@@ -375,7 +395,7 @@
   }
 
   // ------------------------------------------------------------------
-  // Hộp thoại Xác nhận & Đổi tên tệp ảnh
+  // Hộp thoại Xác nhận & Đổi tên file ảnh
   // ------------------------------------------------------------------
 
   function showConfirmModal(title, message, okLabel = "Xác nhận", danger = false) {
@@ -403,8 +423,8 @@
     if (!doc) return;
     renameTargetId = doc.id;
     el.renameSub.textContent = doc.filePath
-      ? "Sẽ đổi tên trực tiếp tệp gốc trên ổ đĩa (giữ nguyên phần mở rộng nếu không nhập)."
-      : "Nhập tên tệp mới cho ảnh này.";
+      ? "Sẽ đổi tên trực tiếp file gốc trên ổ đĩa (giữ nguyên phần mở rộng nếu không nhập)."
+      : "Nhập tên file mới cho ảnh này.";
     el.inpRename.value = doc.name;
     el.renameModalBackdrop.classList.remove("hidden");
     setTimeout(() => {
@@ -428,7 +448,7 @@
     if (!newName || !renameTargetId) return;
     const targetId = renameTargetId;
     closeRenameModal();
-    const data = await api("/api/rename", { id: targetId, newName }, "Đang đổi tên tệp…");
+    const data = await api("/api/rename", { id: targetId, newName }, "Đang đổi tên file…");
     applyServerState(data, true);
   }
 
@@ -440,7 +460,7 @@
   function openPdfAddModal() {
     const remaining = getUnselectedDocsForPdf();
     if (!remaining.length) {
-      showToast("Tất cả ảnh trong mục Chỉnh sửa ảnh đã có trong danh sách ghép PDF.");
+      showToast("Tất cả ảnh trong mục Chỉnh sửa ảnh đã có trong danh sách ghép ảnh.");
       return;
     }
     pdfAddPickedIds = new Set();
@@ -479,7 +499,7 @@
 
     const n = pdfAddPickedIds.size;
     el.btnConfirmPdfAdd.disabled = n === 0;
-    el.btnConfirmPdfAdd.textContent = n > 0 ? `Thêm ${n} ảnh` : "Thêm vào PDF";
+    el.btnConfirmPdfAdd.textContent = n > 0 ? `Thêm ${n} ảnh` : "Thêm vào danh sách";
     const allPicked = n === remaining.length && remaining.length > 0;
     el.btnPdfAddSelectAll.textContent = allPicked ? "Bỏ chọn" : "Chọn tất cả";
     el.btnPdfAddSelectAll.onclick = () => {
@@ -499,7 +519,7 @@
     closePdfAddModal();
     renderAll();
     refreshPdfPreview();
-    showToast(`Đã thêm ${addedCount} ảnh vào danh sách ghép PDF.`);
+    showToast(`Đã thêm ${addedCount} ảnh vào danh sách ghép ảnh.`);
   }
 
   // Cho phép menu macOS gọi đổi tên ảnh đang chọn & khôi phục mặc định toàn bộ ứng dụng
@@ -512,7 +532,7 @@
     hideContextMenu();
     const ok = await showConfirmModal(
       "Khôi phục mặc định?",
-      "Đưa toàn bộ cài đặt (độ nhạy Crop ảnh tự động, cỡ lưới, bố cục PDF, giao diện Sáng) về mặc định ban đầu?",
+      "Đưa toàn bộ cài đặt (độ nhạy Crop ảnh tự động, cỡ lưới, bố cục ghép ảnh, giao diện Sáng) về mặc định ban đầu?",
       "Khôi phục mặc định"
     );
     if (!ok) return;
@@ -589,6 +609,13 @@
 
   function applyServerState(data, showMessage = true) {
     if (!data || !Array.isArray(data.documents)) return;
+    if (data.platform) {
+      state.platform = data.platform;
+      syncWinMenuBarVisibility();
+    }
+    if (data.version) state.version = data.version;
+    if (data.author) state.author = data.author;
+    if (data.email) state.email = data.email;
     state.documents = data.documents;
     state.selectedIndex = data.selectedIndex;
     const validIds = new Set(state.documents.map((d) => d.id));
@@ -639,7 +666,7 @@
     hideContextMenu();
     if (state.quadCrop.active) exitQuadCropMode();
     if (state.mode === "pdf") {
-      // Giải phóng ngay chuỗi ảnh xem trước PDF khỏi RAM khi rời chế độ Ghép PDF
+      // Giải phóng ngay chuỗi ảnh xem trước khỏi RAM khi rời chế độ Ghép ảnh
       state.pdf.previewDataUrl = null;
       el.stageImage.removeAttribute("src");
     }
@@ -674,10 +701,10 @@
     const saveMultiTitle = state.viewMode === "grid" && gridSelCount > 1;
     el.btnSave.title = saveMultiTitle
       ? `Lưu ghi đè ${gridSelCount} ảnh đã chọn (⌘S / Ctrl+S)`
-      : "Lưu ghi đè lên tệp gốc (⌘S / Ctrl+S)";
+      : "Lưu ghi đè lên file gốc (⌘S / Ctrl+S)";
     el.btnSaveAs.title = saveMultiTitle
       ? `Lưu ${gridSelCount} ảnh đã chọn vào thư mục mới (⌘⇧S / Ctrl+Shift+S)`
-      : "Lưu thành tệp mới (⌘⇧S / Ctrl+Shift+S)";
+      : "Lưu thành file mới (⌘⇧S / Ctrl+Shift+S)";
     const editBtns = [
       el.btnAutoCropSmart,
       el.btnRotCW,
@@ -746,7 +773,7 @@
   function renderStatusBar() {
     const doc = currentDoc();
     if (!doc) {
-      el.statusPath.textContent = "Chưa mở tệp ảnh nào";
+      el.statusPath.textContent = "Chưa mở file ảnh nào";
       el.statusPathWrap.classList.remove("copyable");
       el.statusPathWrap.title = "";
       el.statusInfo.textContent = "";
@@ -758,7 +785,7 @@
       el.statusPathWrap.classList.add("copyable");
       el.statusPathWrap.title = `${doc.filePath}\n(Nhấp để sao chép đường dẫn)`;
     } else {
-      el.statusPath.textContent = `${doc.name} (chưa có tệp gốc trên ổ đĩa)`;
+      el.statusPath.textContent = `${doc.name} (chưa có file gốc trên ổ đĩa)`;
       el.statusPathWrap.classList.remove("copyable");
       el.statusPathWrap.title = doc.name;
     }
@@ -839,21 +866,21 @@
     if (!targets.length) return;
 
     const withDisk = targets.filter((d) => !!d.filePath);
-    const title = targets.length > 1 ? `Xóa ${targets.length} ảnh khỏi máy tính?` : "Xóa khỏi máy tính?";
+    const title = targets.length > 1 ? `Chuyển ${targets.length} ảnh vào Thùng rác?` : "Chuyển vào Thùng rác?";
     const msg =
       targets.length === 1
         ? withDisk.length
-          ? `Tệp gốc "${targets[0].name}" sẽ bị xóa trực tiếp khỏi ổ đĩa và không thể hoàn tác. Bạn có chắc chắn muốn xóa?`
-          : `Ảnh "${targets[0].name}" chưa có tệp gốc trên ổ đĩa, chỉ gỡ khỏi danh sách hiện tại. Tiếp tục?`
+          ? `File gốc "${targets[0].name}" sẽ được chuyển vào Thùng rác (có thể khôi phục lại nếu cần). Tiếp tục?`
+          : `Ảnh "${targets[0].name}" chưa có file gốc trên ổ đĩa, chỉ gỡ khỏi danh sách hiện tại. Tiếp tục?`
         : withDisk.length
-          ? `${withDisk.length} tệp gốc đã chọn sẽ bị xóa trực tiếp khỏi ổ đĩa và không thể hoàn tác. Bạn có chắc chắn muốn xóa?`
-          : `${targets.length} ảnh đã chọn chưa có tệp gốc trên ổ đĩa, chỉ gỡ khỏi danh sách. Tiếp tục?`;
+          ? `${withDisk.length} file gốc đã chọn sẽ được chuyển vào Thùng rác (có thể khôi phục lại nếu cần). Tiếp tục?`
+          : `${targets.length} ảnh đã chọn chưa có file gốc trên ổ đĩa, chỉ gỡ khỏi danh sách. Tiếp tục?`;
 
-    const confirmed = await showConfirmModal(title, msg, "Xóa khỏi máy tính", true);
+    const confirmed = await showConfirmModal(title, msg, "Đưa vào Thùng rác", true);
     if (!confirmed) return;
 
     const ids = targets.map((d) => d.id);
-    const data = await api("/api/delete-files", { ids }, "Đang xóa tệp khỏi máy tính…");
+    const data = await api("/api/delete-files", { ids }, "Đang chuyển file vào Thùng rác…");
     ids.forEach((id) => state.checkedIds.delete(id));
     if (data.documents && data.documents.length && state.checkedIds.size === 0) {
       const nextIdx = Math.max(0, Math.min(data.selectedIndex, data.documents.length - 1));
@@ -1149,7 +1176,7 @@
       el.btnPdfAddImages.title =
         remaining.length > 0
           ? `Thêm từ ${remaining.length} ảnh còn lại trong mục Chỉnh sửa ảnh`
-          : "Tất cả ảnh trong mục Chỉnh sửa ảnh đã có trong danh sách ghép PDF";
+          : "Tất cả ảnh trong mục Chỉnh sửa ảnh đã có trong danh sách ghép ảnh";
     }
     el.pdfOrderTrack.innerHTML = "";
     if (!targets.length) return;
@@ -1172,7 +1199,7 @@
         (isFocused ? " selected" : "") +
         (onCurPage ? " on-page" : "");
       item.draggable = true;
-      item.title = `${pos + 1}. ${doc.name} — Kéo thả để sắp xếp thứ tự ghép PDF`;
+      item.title = `${pos + 1}. ${doc.name} — Kéo thả để sắp xếp thứ tự ghép ảnh`;
       item.innerHTML = `
         <div class="pdf-order-thumb-box">
           <img src="/api/image/${doc.id}/current?v=${doc.version}&max=300" alt="" draggable="false" loading="lazy" decoding="async" />
@@ -1410,7 +1437,7 @@
       $("dockClearAll").onclick = async () => {
         const ok = await showConfirmModal(
           "Xóa toàn bộ ảnh?",
-          "Tất cả ảnh đang mở sẽ bị xóa khỏi danh sách phiên làm việc hiện tại (tệp gốc trên ổ đĩa không bị xóa).",
+          "Tất cả ảnh đang mở sẽ bị xóa khỏi danh sách phiên làm việc hiện tại (file gốc trên ổ đĩa không bị xóa).",
           "Xóa hết"
         );
         if (ok) {
@@ -1857,7 +1884,7 @@
   }
 
   // ------------------------------------------------------------------
-  // Các thao tác Chỉnh sửa, Lưu & Xuất PDF
+  // Các thao tác Chỉnh sửa, Lưu & Ghép ảnh / Print to ...
   // ------------------------------------------------------------------
 
   async function runEdit(op, extra = {}, busyText = "") {
@@ -1877,7 +1904,7 @@
       if (doc.filePath) {
         const confirmed = await showConfirmModal(
           "Xác nhận lưu ghi đè?",
-          `Lưu đè trực tiếp lên tệp gốc "${doc.name}" (chất lượng 100%)? Thao tác này sẽ cập nhật tệp trên ổ đĩa của bạn.`,
+          `Lưu đè trực tiếp lên file gốc "${doc.name}" (chất lượng 100%)? Thao tác này sẽ cập nhật file trên ổ đĩa của bạn.`,
           "Lưu ghi đè"
         );
         if (!confirmed) return;
@@ -1890,8 +1917,8 @@
     if (withPath.length > 0) {
       const confirmed = await showConfirmModal(
         `Xác nhận lưu ghi đè ${targets.length} ảnh?`,
-        `Lưu đè trực tiếp lên tệp gốc của ${withPath.length} ảnh đã chọn (chất lượng 100%).${
-          withPath.length < targets.length ? " Các ảnh chưa có tệp gốc sẽ hỏi thư mục lưu." : ""
+        `Lưu đè trực tiếp lên file gốc của ${withPath.length} ảnh đã chọn (chất lượng 100%).${
+          withPath.length < targets.length ? " Các ảnh chưa có file gốc sẽ hỏi thư mục lưu." : ""
         }`,
         `Lưu ${targets.length} ảnh`
       );
@@ -1909,7 +1936,7 @@
     const targets = getSaveTargetDocs();
     if (!targets.length) return;
     const label =
-      targets.length > 1 ? `Đang lưu ${targets.length} ảnh vào thư mục mới…` : "Đang lưu tệp mới…";
+      targets.length > 1 ? `Đang lưu ${targets.length} ảnh vào thư mục mới…` : "Đang lưu file mới…";
     const data = await api("/api/save-as", { targetIds: targets.map((d) => d.id) }, label);
     applyServerState(data, true);
   }
@@ -1951,13 +1978,8 @@
     if (state.mode === "pdf") refreshPdfPreview();
   }
 
-  async function runExportPdfWithPath(outputPath = null) {
-    const targets = getPdfTargetDocs();
-    if (!targets.length) {
-      showToast("Hãy mở hoặc thêm ít nhất 1 ảnh trước khi Save as PDF.");
-      return;
-    }
-    const payload = {
+  function buildPdfLayoutPayload() {
+    return {
       docIds: getPdfDocIdsPayload(),
       imagesPerPage: state.pdf.imagesPerPage,
       pageSize: state.pdf.pageSize,
@@ -1970,8 +1992,33 @@
       drawBorder: state.pdf.drawBorder,
       showPageNumbers: state.pdf.showPageNumbers,
     };
+  }
+
+  function openPrintToModal() {
+    const targets = getPdfTargetDocs();
+    if (!targets.length) {
+      showToast("Hãy mở hoặc thêm ít nhất 1 ảnh trước khi in hoặc lưu PDF.");
+      return;
+    }
+    const pages = Math.max(1, Math.ceil(targets.length / state.pdf.imagesPerPage));
+    const orientLabel = state.pdf.orientation === "landscape" ? "ngang" : "dọc";
+    el.printToSub.textContent = `${targets.length} ảnh • ${pages} trang ${state.pdf.pageSize} ${orientLabel} (${state.pdf.dpi} DPI)`;
+    el.printToModalBackdrop.classList.remove("hidden");
+  }
+
+  function closePrintToModal() {
+    el.printToModalBackdrop.classList.add("hidden");
+  }
+
+  async function runExportPdfWithPath(outputPath = null) {
+    const targets = getPdfTargetDocs();
+    if (!targets.length) {
+      showToast("Hãy mở hoặc thêm ít nhất 1 ảnh trước khi lưu PDF.");
+      return;
+    }
+    const payload = buildPdfLayoutPayload();
     if (outputPath) payload.outputPath = outputPath;
-    const data = await api("/api/pdf/export", payload, `Đang Save as PDF (${targets.length} ảnh)…`);
+    const data = await api("/api/pdf/export", payload, `Đang lưu file PDF (${targets.length} ảnh)…`);
     applyServerState(data, true);
   }
 
@@ -1980,13 +2027,21 @@
     runExportPdfWithPath(chosenPath);
   };
 
-  async function exportPdf() {
+  window.__onNativePrintDone = (success, errMsg) => {
+    if (errMsg) {
+      showToast(errMsg);
+    } else if (success) {
+      showToast("Đã gửi lệnh in tới máy in.");
+    }
+  };
+
+  async function saveAsPdf() {
     const targets = getPdfTargetDocs();
     if (!targets.length) {
-      showToast("Hãy mở hoặc thêm ít nhất 1 ảnh trước khi Save as PDF.");
+      showToast("Hãy mở hoặc thêm ít nhất 1 ảnh trước khi lưu PDF.");
       return;
     }
-    // Trên macOS native: mở NSSavePanel sheet và đặt con trỏ trực tiếp tại ô tên tệp để gõ ngay lập tức
+    // Trên macOS native: mở NSSavePanel sheet và đặt con trỏ trực tiếp tại ô tên file để gõ ngay lập tức
     if (window.webkit?.messageHandlers?.nativeBridge) {
       const firstPath = targets[0]?.filePath || "";
       const initialDir = firstPath ? firstPath.replace(/\/[^/]+$/, "") : "";
@@ -1999,6 +2054,62 @@
       return;
     }
     await runExportPdfWithPath(null);
+  }
+
+  async function runDirectPrint() {
+    const targets = getPdfTargetDocs();
+    if (!targets.length) {
+      showToast("Hãy mở hoặc thêm ít nhất 1 ảnh trước khi in.");
+      return;
+    }
+    const payload = buildPdfLayoutPayload();
+    const data = await api("/api/pdf/prepare-print", payload, `Đang chuẩn bị bản in (${targets.length} ảnh)…`);
+
+    // macOS native: mở trực tiếp hộp thoại In hệ thống (NSPrintOperation + PDFKit)
+    if (window.webkit?.messageHandlers?.nativeBridge) {
+      window.webkit.messageHandlers.nativeBridge.postMessage({
+        action: "printPdf",
+        pdfPath: data.pdfPath,
+        pageSize: data.pageSize,
+        orientation: data.orientation,
+      });
+      return;
+    }
+
+    // Windows (pywebview WebView2) & trình duyệt: nạp trang in chuẩn khổ giấy vào iframe ẩn và gọi hộp thoại In gốc
+    const frame = el.printFrame;
+    if (!frame || !data.printViewUrl) {
+      showToast("Không mở được hộp thoại in trên môi trường hiện tại.");
+      return;
+    }
+    setBusy(true, "Đang mở hộp thoại máy in…");
+    frame.onload = () => {
+      try {
+        const fdoc = frame.contentDocument || frame.contentWindow?.document;
+        const imgs = fdoc ? Array.from(fdoc.querySelectorAll("img")) : [];
+        const waits = imgs.map((im) =>
+          im.complete
+            ? Promise.resolve()
+            : new Promise((res) => {
+                im.onload = res;
+                im.onerror = res;
+              })
+        );
+        Promise.all(waits).then(() => {
+          setBusy(false);
+          try {
+            frame.contentWindow.focus();
+            frame.contentWindow.print();
+          } catch (err) {
+            showToast(`Không mở được hộp thoại in: ${err.message || err}`);
+          }
+        });
+      } catch (err) {
+        setBusy(false);
+        showToast(`Lỗi chuẩn bị bản in: ${err.message || err}`);
+      }
+    };
+    frame.src = `${data.printViewUrl}?t=${Date.now()}`;
   }
 
   function setupDragAndDrop() {
@@ -2023,7 +2134,11 @@
       e.preventDefault();
       dragCounter = 0;
       el.dropOverlay.classList.add("hidden");
-      const files = Array.from(e.dataTransfer.files || []).filter((f) => f.type.startsWith("image/"));
+      const files = Array.from(e.dataTransfer.files || []).filter(
+        (f) =>
+          f.type.startsWith("image/") ||
+          /\.(jpg|jpeg|jfif|png|heic|heif|hif|avif|webp|bmp|tif|tiff|gif|jp2|j2k|ico|tga|ppm|pgm|pbm)$/i.test(f.name || "")
+      );
       if (!files.length) return;
       setBusy(true, `Đang mở ${files.length} ảnh…`);
       try {
@@ -2071,6 +2186,23 @@
     let swipeResetTimer = null;
     let swipeUnlockTimer = null;
 
+    // Cuộn dọc bằng con lăn chuột / trackpad để chuyển trang trong màn hình xem trước Ghép ảnh
+    let pdfWheelAccumY = 0;
+    let pdfWheelLocked = false;
+    let pdfWheelLastTriggerAt = 0;
+    let pdfWheelPrevAbsY = 0;
+    let pdfWheelResetTimer = null;
+    let pdfWheelUnlockTimer = null;
+
+    function stepPdfPreviewPage(dir) {
+      const total = Math.max(1, state.pdf.totalPages);
+      const nextPage = state.pdf.pageIndex + dir;
+      if (nextPage >= 0 && nextPage < total) {
+        state.pdf.pageIndex = nextPage;
+        refreshPdfPreview();
+      }
+    }
+
     function resetLiveSwipeDrag() {
       el.stageImage.classList.remove("swiping-live");
       updateLivePreviewTransform();
@@ -2082,15 +2214,14 @@
         if (!state.documents.length) return;
         e.preventDefault();
 
-        // Nếu đang cuộn trên dải Filmstrip hoặc dải sắp xếp PDF -> cuộn ngang mượt dải thumbnail
+        // Nếu đang cuộn trên dải Filmstrip hoặc cột sắp xếp ảnh -> cuộn mượt danh sách thumbnail
         if (e.target.closest && e.target.closest("#filmstripWrap")) {
           const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
           el.filmstripTrack.scrollLeft += delta;
           return;
         }
         if (e.target.closest && e.target.closest("#pdfOrderWrap")) {
-          const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-          el.pdfOrderTrack.scrollLeft += delta;
+          el.pdfOrderTrack.scrollTop += e.deltaY;
           return;
         }
 
@@ -2102,7 +2233,7 @@
         const absX = Math.abs(e.deltaX);
         const absY = Math.abs(e.deltaY);
 
-        // Khi người dùng chủ động phóng to bằng nút/thanh kéo (> 105%), vuốt 2 ngón di chuyển vùng xem ảnh
+        // Khi người dùng chủ động phóng to bằng nút/thanh kéo (> 105%), vuốt/cuộn để di chuyển vùng xem ảnh
         if (state.zoom > 1.05) {
           state.panX -= e.deltaX;
           state.panY -= e.deltaY;
@@ -2110,11 +2241,49 @@
           return;
         }
 
-        // Chế độ xem đơn kiểu Apple Photos (hoặc xem trước PDF): chỉ vuốt ngang 2 ngón để chuyển ảnh trái/phải
         const canSwipeSingle =
           state.mode === "edit" && state.viewMode === "single" && !state.quadCrop.active && state.zoom <= 1.05;
         const canSwipePdf = state.mode === "pdf" && state.zoom <= 1.05;
 
+        // Màn hình xem trước Ghép ảnh: cuộn dọc bằng con lăn chuột / trackpad để chuyển trang trước / sau
+        if (canSwipePdf && absY >= absX && absY > 1.5) {
+          clearTimeout(pdfWheelUnlockTimer);
+          pdfWheelUnlockTimer = setTimeout(() => {
+            pdfWheelLocked = false;
+            pdfWheelAccumY = 0;
+            pdfWheelPrevAbsY = 0;
+          }, 170);
+
+          const now = performance.now();
+          if (pdfWheelLocked) {
+            if (now - pdfWheelLastTriggerAt > 180 && absY >= 24 && absY >= pdfWheelPrevAbsY) {
+              pdfWheelLocked = false;
+              pdfWheelAccumY = 0;
+            } else {
+              pdfWheelPrevAbsY = absY;
+              return;
+            }
+          }
+
+          pdfWheelAccumY += e.deltaY;
+          pdfWheelPrevAbsY = absY;
+
+          clearTimeout(pdfWheelResetTimer);
+          pdfWheelResetTimer = setTimeout(() => {
+            pdfWheelAccumY = 0;
+          }, 150);
+
+          if (Math.abs(pdfWheelAccumY) >= 40) {
+            const dir = pdfWheelAccumY > 0 ? 1 : -1;
+            pdfWheelAccumY = 0;
+            pdfWheelLocked = true;
+            pdfWheelLastTriggerAt = now;
+            stepPdfPreviewPage(dir);
+          }
+          return;
+        }
+
+        // Chế độ xem đơn kiểu Apple Photos (hoặc xem trước Ghép ảnh): vuốt ngang 2 ngón để chuyển ảnh/trang trái/phải
         if ((canSwipeSingle || canSwipePdf) && absX > absY * 1.15 && absX > 1.5) {
           clearTimeout(swipeUnlockTimer);
           swipeUnlockTimer = setTimeout(() => {
@@ -2398,7 +2567,224 @@
   // Gắn sự kiện
   // ------------------------------------------------------------------
 
+  // ------------------------------------------------------------------
+  // Thanh Menu Windows / Linux & Hộp thoại Giới thiệu PicCrop
+  // ------------------------------------------------------------------
+
+  let activeWinMenu = null;
+
+  function syncWinMenuBarVisibility() {
+    if (!el.winMenuBar) return;
+    // Chỉ hiển thị thanh menu trong cửa sổ khi chạy trên Windows / Linux (macOS đã có menu hệ thống phía trên màn hình)
+    const isMac = state.platform === "darwin" || !!window.webkit?.messageHandlers?.nativeBridge;
+    el.winMenuBar.classList.toggle("hidden", isMac);
+  }
+
+  function openAboutModal() {
+    el.aboutTitle.textContent = "PicCrop";
+    el.aboutVersion.textContent = `Phiên bản ${state.version || "1.0.0"}`;
+    el.aboutAuthor.textContent = state.author || "Lưu Thành Trung";
+    el.aboutEmail.textContent = state.email || "trunglt@co-opbank.vn";
+    el.aboutModalBackdrop.classList.remove("hidden");
+  }
+
+  function closeAboutModal() {
+    el.aboutModalBackdrop.classList.add("hidden");
+  }
+
+  function closeWinMenu() {
+    activeWinMenu = null;
+    if (el.winMenuDropdown) el.winMenuDropdown.classList.add("hidden");
+    if (el.winMenuBar) {
+      el.winMenuBar.querySelectorAll(".win-menu-btn").forEach((b) => b.classList.remove("open"));
+    }
+  }
+
+  function getWinMenuItems(menuKey) {
+    const hasDocs = state.documents.length > 0;
+    const doc = currentDoc();
+    const saveTargets = getSaveTargetDocs();
+    const canSave = saveTargets.length > 0;
+
+    if (menuKey === "file") {
+      return [
+        { label: "Mở ảnh…", shortcut: "Ctrl+O", action: () => openFilesDialog(true) },
+        { label: "Thêm ảnh vào danh sách…", shortcut: "Ctrl+Shift+O", action: () => openFilesDialog(false) },
+        { sep: true },
+        { label: "Save", shortcut: "Ctrl+S", disabled: !canSave, action: () => handleSaveOverwrite() },
+        { label: "Save As…", shortcut: "Ctrl+Shift+S", disabled: !canSave, action: () => handleSaveAs() },
+        { label: "Đổi tên file ảnh…", shortcut: "F2", disabled: !doc, action: () => doc && openRenameModal(doc) },
+        {
+          label: "Chuyển vào Thùng rác…",
+          shortcut: "Ctrl+Del",
+          disabled: !hasDocs,
+          danger: true,
+          action: () => deleteDocsFromComputer(),
+        },
+        { sep: true },
+        {
+          label: "Print to ...",
+          shortcut: "Ctrl+P",
+          disabled: !hasDocs,
+          action: () => {
+            if (state.mode !== "pdf") switchMode("pdf");
+            openPrintToModal();
+          },
+        },
+        { sep: true },
+        {
+          label: "Đặt làm trình xem ảnh mặc định…",
+          action: async () => {
+            const data = await api("/api/set-default-viewer", {}, "Đang mở cài đặt ứng dụng mặc định…");
+            applyServerState(data, true);
+          },
+        },
+        {
+          label: "Thoát PicCrop",
+          shortcut: "Alt+F4",
+          action: () => api("/api/request-quit", {}),
+        },
+      ];
+    }
+
+    if (menuKey === "edit") {
+      return [
+        { label: "Hoàn tác", shortcut: "Ctrl+Z", disabled: el.btnUndo.disabled, action: () => runEdit("undo") },
+        { label: "Làm lại", shortcut: "Ctrl+Y", disabled: el.btnRedo.disabled, action: () => runEdit("redo") },
+        { sep: true },
+        {
+          label: "Crop ảnh tự động",
+          shortcut: "Ctrl+T",
+          disabled: !hasDocs,
+          action: () => el.btnAutoCropSmart.click(),
+        },
+        {
+          label: "Chỉnh 4 góc (Kính lúp)",
+          shortcut: "Ctrl+K",
+          disabled: !doc,
+          action: () => enterQuadCropMode(),
+        },
+        {
+          label: "Xoay phải 90°",
+          shortcut: "R",
+          disabled: !hasDocs,
+          action: () => runEdit("rotate_cw"),
+        },
+        {
+          label: "Tối ưu ảnh tự động",
+          disabled: !hasDocs,
+          action: () => el.btnAutoTune.click(),
+        },
+        { sep: true },
+        { label: "Khôi phục mặc định…", action: () => resetAppDefaults() },
+      ];
+    }
+
+    if (menuKey === "view") {
+      return [
+        {
+          label: (state.mode === "edit" ? "✓ " : "") + "Chỉnh sửa ảnh",
+          action: () => switchMode("edit"),
+        },
+        {
+          label: (state.mode === "pdf" ? "✓ " : "") + "Ghép ảnh",
+          action: () => switchMode("pdf"),
+        },
+        { sep: true },
+        {
+          label: "Ẩn/Hiện thanh công cụ bên phải",
+          shortcut: "Ctrl+\\",
+          action: () => el.btnToggleInspector.click(),
+        },
+        {
+          label: "Đổi giao diện Sáng / Tối",
+          shortcut: "Ctrl+D",
+          action: () => el.btnTheme.click(),
+        },
+      ];
+    }
+
+    if (menuKey === "help") {
+      return [
+        { label: "Giới thiệu PicCrop", action: () => openAboutModal() },
+      ];
+    }
+
+    return [];
+  }
+
+  function openWinMenu(menuKey, anchorBtn) {
+    hideContextMenu();
+    activeWinMenu = menuKey;
+    el.winMenuBar.querySelectorAll(".win-menu-btn").forEach((b) => {
+      b.classList.toggle("open", b.dataset.menu === menuKey);
+    });
+
+    const items = getWinMenuItems(menuKey);
+    el.winMenuDropdown.innerHTML = "";
+    items.forEach((it) => {
+      if (it.sep) {
+        const sep = document.createElement("div");
+        sep.className = "ctx-sep";
+        el.winMenuDropdown.appendChild(sep);
+        return;
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ctx-item" + (it.danger ? " danger" : "");
+      btn.disabled = !!it.disabled;
+      btn.innerHTML = `<span>${escapeHtml(it.label)}</span>${
+        it.shortcut ? `<span class="ctx-shortcut">${escapeHtml(it.shortcut)}</span>` : ""
+      }`;
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        closeWinMenu();
+        if (!it.disabled && it.action) it.action();
+      };
+      el.winMenuDropdown.appendChild(btn);
+    });
+
+    const rect = anchorBtn.getBoundingClientRect();
+    el.winMenuDropdown.style.left = `${Math.max(6, Math.round(rect.left))}px`;
+    el.winMenuDropdown.style.top = `${Math.round(rect.bottom + 2)}px`;
+    el.winMenuDropdown.classList.remove("hidden");
+  }
+
+  function setupWinMenuBar() {
+    if (!el.winMenuBar) return;
+    el.winMenuBar.querySelectorAll(".win-menu-btn").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const key = btn.dataset.menu;
+        if (activeWinMenu === key) {
+          closeWinMenu();
+        } else {
+          openWinMenu(key, btn);
+        }
+      });
+      btn.addEventListener("mouseenter", () => {
+        if (activeWinMenu && activeWinMenu !== btn.dataset.menu) {
+          openWinMenu(btn.dataset.menu, btn);
+        }
+      });
+    });
+
+    window.addEventListener("mousedown", (e) => {
+      if (!activeWinMenu) return;
+      if (e.target.closest("#winMenuBar") || e.target.closest("#winMenuDropdown")) return;
+      closeWinMenu();
+    });
+    window.addEventListener("blur", closeWinMenu);
+
+    el.btnCloseAbout.onclick = closeAboutModal;
+    el.btnOkAbout.onclick = closeAboutModal;
+    el.aboutModalBackdrop.onclick = (e) => {
+      if (e.target === el.aboutModalBackdrop) closeAboutModal();
+    };
+  }
+
   function bindEvents() {
+    setupWinMenuBar();
     // Đóng menu chuột phải khi click ra ngoài
     window.addEventListener("mousedown", (e) => {
       if (!el.imgContextMenu.classList.contains("hidden") && !e.target.closest("#imgContextMenu")) {
@@ -2446,16 +2832,14 @@
     el.btnEmptyOpen.onclick = () => openFilesDialog(true);
     el.btnClearChecks.onclick = clearAllGridChecks;
 
-    // Cho phép thanh menu macOS gọi trực tiếp mở/thêm ảnh & chuyển sang ghép PDF
+    // Cho phép thanh menu macOS gọi trực tiếp mở/thêm ảnh & Print to ...
     window.__openFiles = (replace) => openFilesDialog(!!replace);
     window.__openExportPdf = () => {
       if (!state.documents.length) return;
       if (state.mode !== "pdf") {
         switchMode("pdf");
-        showToast("Quay lại mục 'Chỉnh sửa ảnh' nếu bạn muốn chọn lại danh sách ảnh ghép PDF.");
-      } else {
-        exportPdf();
       }
+      openPrintToModal();
     };
 
     // Nhấp vào đường dẫn ở thanh trạng thái dưới cùng để sao chép nhanh
@@ -2464,7 +2848,7 @@
       if (!doc || !doc.filePath) return;
       if (navigator.clipboard?.writeText) {
         navigator.clipboard.writeText(doc.filePath).then(
-          () => showToast("Đã sao chép đường dẫn tệp."),
+          () => showToast("Đã sao chép đường dẫn file."),
           () => {}
         );
       }
@@ -2483,7 +2867,22 @@
     };
     el.btnSave.onclick = handleSaveOverwrite;
     el.btnSaveAs.onclick = handleSaveAs;
-    el.btnExportPdf.onclick = exportPdf;
+    el.btnExportPdf.onclick = openPrintToModal;
+
+    // Hộp thoại Print to ... (In trực tiếp ra máy in hoặc Lưu dưới dạng PDF)
+    el.btnClosePrintTo.onclick = closePrintToModal;
+    el.btnCancelPrintTo.onclick = closePrintToModal;
+    el.printToModalBackdrop.onclick = (e) => {
+      if (e.target === el.printToModalBackdrop) closePrintToModal();
+    };
+    el.btnPrintDirect.onclick = () => {
+      closePrintToModal();
+      runDirectPrint();
+    };
+    el.btnPrintSavePdf.onclick = () => {
+      closePrintToModal();
+      saveAsPdf();
+    };
 
     // Hộp thoại xác nhận & đổi tên
     el.btnConfirmCancel.onclick = () => closeConfirmModal(false);
@@ -2567,7 +2966,7 @@
       );
     el.btnResetAdjust.onclick = resetLiveSliders;
 
-    // Điều khiển Inspector Ghép PDF
+    // Điều khiển Inspector Ghép ảnh
     el.pdfLayoutGrid.querySelectorAll(".layout-card").forEach((card) => {
       card.onclick = () => selectPdfLayout(parseInt(card.dataset.layout, 10));
     });
@@ -2645,6 +3044,20 @@
       const tag = e.target && e.target.tagName ? e.target.tagName.toUpperCase() : "";
       const inInput = tag === "INPUT" || tag === "TEXTAREA";
 
+      if (activeWinMenu && e.key === "Escape") {
+        e.preventDefault();
+        closeWinMenu();
+        return;
+      }
+
+      if (!el.aboutModalBackdrop.classList.contains("hidden")) {
+        if (e.key === "Escape" || e.key === "Enter") {
+          e.preventDefault();
+          closeAboutModal();
+        }
+        return;
+      }
+
       if (!el.imgContextMenu.classList.contains("hidden") && e.key === "Escape") {
         e.preventDefault();
         hideContextMenu();
@@ -2663,6 +3076,14 @@
       }
 
       if (!el.renameModalBackdrop.classList.contains("hidden")) {
+        return;
+      }
+
+      if (!el.printToModalBackdrop.classList.contains("hidden")) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closePrintToModal();
+        }
         return;
       }
 
@@ -2706,6 +3127,19 @@
       } else if (mod && keyLow === "t" && !inInput && !state.quadCrop.active && state.mode === "edit" && state.documents.length) {
         e.preventDefault();
         el.btnAutoCropSmart.click();
+      } else if (mod && keyLow === "k" && !inInput && !state.quadCrop.active && currentDoc()) {
+        e.preventDefault();
+        enterQuadCropMode();
+      } else if (mod && keyLow === "d" && !inInput) {
+        e.preventDefault();
+        el.btnTheme.click();
+      } else if (mod && e.key === "\\" && !inInput) {
+        e.preventDefault();
+        el.btnToggleInspector.click();
+      } else if (mod && keyLow === "p" && !inInput && state.documents.length) {
+        e.preventDefault();
+        if (state.mode !== "pdf") switchMode("pdf");
+        openPrintToModal();
       } else if (mod && keyLow === "e") {
         e.preventDefault();
         if (state.documents.length) switchMode("pdf");
