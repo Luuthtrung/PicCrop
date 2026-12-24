@@ -721,6 +721,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         editMenu.addItem(withTitle: "Chỉnh 4 góc (Kính lúp)", action: #selector(menuQuadCrop), keyEquivalent: "k")
         editMenu.addItem(withTitle: "Xoay phải 90°", action: #selector(menuRotateCW), keyEquivalent: "")
         editMenu.addItem(withTitle: "Tối ưu ảnh tự động", action: #selector(menuAutoTune), keyEquivalent: "")
+        editMenu.addItem(withTitle: "Xóa nền (Remove Background)", action: #selector(menuRemoveBg), keyEquivalent: "")
         editMenu.addItem(NSMenuItem.separator())
         editMenu.addItem(withTitle: "Khôi phục mặc định…", action: #selector(menuResetDefaults), keyEquivalent: "")
         editMenuItem.submenu = editMenu
@@ -822,6 +823,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     @objc private func menuQuadCrop() { triggerJS("document.getElementById('btnOpenQuadCrop')?.click();") }
     @objc private func menuRotateCW() { triggerJS("document.getElementById('btnRotCW')?.click();") }
     @objc private func menuAutoTune() { triggerJS("document.getElementById('btnAutoTune')?.click();") }
+    @objc private func menuRemoveBg() { triggerJS("document.getElementById('btnRemoveBg')?.click();") }
     @objc private func menuResetDefaults() { triggerJS("window.__resetAppDefaults?.();") }
     @objc private func menuToggleInspector() { triggerJS("document.getElementById('btnToggleInspector')?.click();") }
     @objc private func menuToggleTheme() { triggerJS("document.getElementById('btnTheme')?.click();") }

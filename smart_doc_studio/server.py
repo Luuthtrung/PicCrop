@@ -59,6 +59,7 @@ from .processor import (
     flip_horizontal,
     flip_vertical,
     load_image,
+    remove_background,
     rotate_180,
     rotate_90_ccw,
     rotate_90_cw,
@@ -557,12 +558,26 @@ def move_to_trash(file_path: str) -> None:
     shutil.move(abs_path, dst)
 
 
-def _encode_image_from_path_fast(src_path: str, max_dim: int, quality: int = 86) -> bytes:
-    """Đọc và thu nhỏ trực tiếp từ đĩa (hỗ trợ JPEG draft() & mọi định dạng gồm HEIC/HEIF/AVIF)."""
+def _encode_image_from_path_fast(src_path: str, max_dim: int, quality: int = 86) -> Tuple[bytes, str]:
+    """Đọc và thu nhỏ trực tiếp từ đĩa (giữ PNG trong suốt nếu ảnh có alpha, ngược lại dùng JPEG siêu nhẹ)."""
+    try:
+        with Image.open(src_path) as opened:
+            has_alpha = opened.mode in ("RGBA", "LA", "PA") or (
+                opened.mode == "P" and "transparency" in opened.info
+            )
+            if has_alpha:
+                work = ImageOps.exif_transpose(opened).convert("RGBA")
+                if max(work.size) > max_dim:
+                    work.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                work.save(buf, format="PNG", optimize=False)
+                return buf.getvalue(), "image/png"
+    except Exception:
+        pass
     work = load_image(src_path, max_dim=max_dim)
     buf = io.BytesIO()
     work.save(buf, format="JPEG", quality=quality)
-    return buf.getvalue()
+    return buf.getvalue(), "image/jpeg"
 
 
 def _encode_image_bytes(img: Image.Image, max_dim: Optional[int] = None, fmt: str = "JPEG", quality: int = 90) -> bytes:
@@ -571,8 +586,8 @@ def _encode_image_bytes(img: Image.Image, max_dim: Optional[int] = None, fmt: st
         work = work.copy()
         work.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
-    if fmt.upper() == "PNG":
-        work.convert("RGB").save(buf, format="PNG", optimize=False)
+    if fmt.upper() == "PNG" or work.mode == "RGBA":
+        (work if work.mode == "RGBA" else work.convert("RGB")).save(buf, format="PNG", optimize=False)
     else:
         work.convert("RGB").save(buf, format="JPEG", quality=quality)
     return buf.getvalue()
@@ -671,13 +686,14 @@ def create_server(
                             cached = studio._thumb_cache.get(cache_key)
                             if cached is not None:
                                 studio._thumb_cache.move_to_end(cache_key)
-                                self._send_bytes(cached, "image/jpeg")
+                                ctype = "image/png" if cached[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+                                self._send_bytes(cached, ctype)
                                 return
                         src_path = doc.original_source_path() if kind == "original" else doc.current_source_path()
 
-                    # Đọc trực tiếp bằng JPEG draft() nếu là thumbnail / ảnh lưới chưa nạp vào RAM nóng
+                    # Đọc trực tiếp bằng JPEG draft() nếu là thumbnail / ảnh lưới chưa nạp vào RAM nóng (giữ PNG nếu có alpha trong suốt)
                     if src_path and os.path.isfile(src_path) and max_dim <= 520:
-                        raw = _encode_image_from_path_fast(src_path, max_dim=max_dim, quality=quality)
+                        raw, ctype = _encode_image_from_path_fast(src_path, max_dim=max_dim, quality=quality)
                     else:
                         with studio.lock:
                             doc = studio.get_doc_by_id(doc_id)
@@ -685,7 +701,9 @@ def create_server(
                                 self._send_json({"error": "Không tìm thấy ảnh"}, status=404)
                                 return
                             img_copy = doc.original if kind == "original" else doc.current
-                        raw = _encode_image_bytes(img_copy, max_dim=max_dim, fmt="JPEG", quality=quality)
+                        use_png = img_copy.mode == "RGBA"
+                        raw = _encode_image_bytes(img_copy, max_dim=max_dim, fmt="PNG" if use_png else "JPEG", quality=quality)
+                        ctype = "image/png" if use_png else "image/jpeg"
                         del img_copy
 
                     if max_dim <= 520:
@@ -695,7 +713,7 @@ def create_server(
                             while len(studio._thumb_cache) > 48:
                                 studio._thumb_cache.popitem(last=False)
 
-                    self._send_bytes(raw, "image/jpeg")
+                    self._send_bytes(raw, ctype)
                     return
 
             if path.startswith("/api/pdf/print-page/"):
@@ -1371,6 +1389,15 @@ def create_server(
                                     new_pre_tune_image=new_tune,
                                 )
                             msg = f"Đã lật dọc ({len(targets)} ảnh)." if multi else "Đã lật dọc."
+                        elif op == "remove_bg":
+                            out = remove_background(doc.current)
+                            with studio.lock:
+                                doc.apply_edit(out)
+                            msg = (
+                                f"Đã xóa nền {len(targets)} ảnh (lưu .png/.webp để giữ nền trong suốt)."
+                                if multi
+                                else "Đã xóa nền (lưu .png/.webp để giữ nền trong suốt)."
+                            )
                         elif op == "auto_tune":
                             # Bấm lần 1 -> bật tối ưu ảnh tự động; bấm lần nữa -> hủy và khôi phục ảnh trước đó
                             if auto_tune_all_active and doc.pre_tune_image is not None:
@@ -1505,6 +1532,15 @@ def create_server(
                                     with studio.lock:
                                         doc.apply_edit(res)
                                         doc.auto_cropped = True
+                        elif op == "remove_bg":
+                            out = remove_background(doc.current)
+                            with studio.lock:
+                                doc.apply_edit(out)
+                            msg = (
+                                f"Đã xóa nền {len(targets)} ảnh (lưu .png/.webp để giữ nền trong suốt)."
+                                if multi
+                                else "Đã xóa nền (lưu .png/.webp để giữ nền trong suốt)."
+                            )
                         elif op == "auto_tune":
                             out = auto_tune(doc.current, strength=1.0)
                             with studio.lock:

@@ -48,6 +48,7 @@ from smart_doc_studio.processor import (
     flip_horizontal,
     flip_vertical,
     load_image,
+    remove_background,
     rotate_180,
     rotate_90_ccw,
     rotate_90_cw,
@@ -300,6 +301,17 @@ class TestImageProcessor(unittest.TestCase):
         bw = apply_document_mode(doc, mode="bw")
         self.assertTrue(set(np.unique(np.array(bw)).tolist()).issubset({0, 255}))
 
+        # Kiểm tra xóa nền offline (Remove Background) -> nền xanh đồng nhất thành trong suốt, chủ thể đỏ giữ nguyên
+        bg_scene = Image.new("RGB", (240, 240), (30, 180, 60))
+        d_bg = ImageDraw.Draw(bg_scene)
+        d_bg.ellipse([65, 65, 175, 175], fill=(210, 40, 45))
+        cutout = remove_background(bg_scene)
+        self.assertEqual(cutout.mode, "RGBA")
+        self.assertEqual(cutout.size, bg_scene.size)
+        alpha = np.array(cutout)[:, :, 3]
+        self.assertLess(int(alpha[8, 8]), 20)        # góc nền phải trong suốt
+        self.assertGreater(int(alpha[120, 120]), 235) # tâm chủ thể phải đặc 100%
+
         with tempfile.TemporaryDirectory() as tmpdir:
             for ext in (".png", ".jpg", ".jfif", ".webp", ".bmp", ".tiff", ".gif", ".jp2", ".tga", ".ppm"):
                 path = os.path.join(tmpdir, f"sample{ext}")
@@ -434,6 +446,13 @@ class TestOfflineDesktopServerAPI(unittest.TestCase):
         # Hủy chế độ tài liệu để trở về trạng thái sạch cho kiểm thử tiếp theo
         res_off_doc = self._post_json("/api/edit", {"op": "doc_mode", "mode": "magic_color"})
         self.assertIsNone(res_off_doc["documents"][0]["activeDocMode"])
+
+        # Kiểm tra xóa nền qua API (/api/edit op=remove_bg) trả về ảnh PNG trong suốt và hỗ trợ Undo
+        res_rbg = self._post_json("/api/edit", {"op": "remove_bg"})
+        self.assertEqual(len(res_rbg["documents"]), 1)
+        rbg_bytes = self._get(f"/api/image/{doc['id']}/current?max=400")
+        self.assertTrue(rbg_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
+        self._post_json("/api/edit", {"op": "undo"})
 
         # Kiểm tra bật/chuyển/tắt chế độ tài liệu (bấm 1 lần chọn, bấm lại lần nữa hủy về ảnh trước đó)
         pre_doc_bytes = self._get(f"/api/image/{doc['id']}/current?max=400")

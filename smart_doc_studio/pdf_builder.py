@@ -149,7 +149,12 @@ def render_pdf_page(
         cell_x = origin_x + col * (cell_w + spacing_px)
         cell_y = origin_y + row * (cell_h + spacing_px)
 
-        img = raw_img.convert("RGB")
+        if raw_img.mode == "RGBA":
+            bg = Image.new("RGB", raw_img.size, config.background_color)
+            bg.paste(raw_img, mask=raw_img.split()[3])
+            img = bg
+        else:
+            img = raw_img.convert("RGB")
         iw, ih = img.size
 
         # Tự xoay ảnh 90° nếu hướng ảnh ngược với hướng ô và người dùng bật tùy chọn này

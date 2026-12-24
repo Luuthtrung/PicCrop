@@ -65,15 +65,15 @@ class SessionImageStore:
         return ref
 
     def put(self, img: Image.Image) -> str:
-        """Lưu ảnh nén lossless nhanh vào thư mục tạm phiên và giữ trong LRU nóng."""
-        rgb = img.convert("RGB")
+        """Lưu ảnh nén lossless nhanh vào thư mục tạm phiên và giữ trong LRU nóng (hỗ trợ RGBA trong suốt)."""
+        stored = img.convert("RGBA") if img.mode == "RGBA" else img.convert("RGB")
         ref = f"buf_{uuid.uuid4().hex[:12]}"
         tdir = self._ensure_dir()
         fpath = os.path.join(tdir, f"{ref}.png")
-        rgb.save(fpath, format="PNG", compress_level=1)
+        stored.save(fpath, format="PNG", compress_level=1)
         with self._lock:
             self._disk_files[ref] = fpath
-            self._cache_put(ref, rgb)
+            self._cache_put(ref, stored)
         return ref
 
     def materialize_external(self, ref: str) -> str:
@@ -96,7 +96,7 @@ class SessionImageStore:
 
         if disk_path and os.path.isfile(disk_path):
             with Image.open(disk_path) as im:
-                rgb = im.convert("RGB")
+                rgb = im.convert("RGBA") if im.mode in ("RGBA", "LA") else im.convert("RGB")
         elif ext_path and os.path.isfile(ext_path):
             from .processor import load_image
 
@@ -350,9 +350,9 @@ class ImageDocument:
             orphans.extend([r[0], r[3], r[5]])
         self.redo_stack.clear()
 
-        rgb = new_image.convert("RGB")
-        self._curr_ref = self._store.put(rgb)
-        self._curr_size = rgb.size
+        stored = new_image.convert("RGBA") if new_image.mode == "RGBA" else new_image.convert("RGB")
+        self._curr_ref = self._store.put(stored)
+        self._curr_size = stored.size
 
         if keep_doc_mode:
             if new_pre_doc_image is not None:

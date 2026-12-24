@@ -16,6 +16,9 @@
     gridTileSize: 230,
     checkedIds: new Set(),
     lastCheckedIdx: -1,
+    pdfEmptyExplicit: false,
+    pdfSelectedIds: new Set(),
+    pdfLastSelectedPos: -1,
     compareOriginal: false,
     zoom: 1,
     panX: 0,
@@ -92,6 +95,7 @@
     filmstripTrack: $("filmstripTrack"),
     pdfOrderWrap: $("pdfOrderWrap"),
     pdfOrderCount: $("pdfOrderCount"),
+    btnPdfRemoveSelected: $("btnPdfRemoveSelected"),
     btnPdfAddImages: $("btnPdfAddImages"),
     pdfOrderTrack: $("pdfOrderTrack"),
     quadCropWrap: $("quadCropWrap"),
@@ -115,6 +119,8 @@
     valAngle: $("valAngle"),
     btnApplyAngle: $("btnApplyAngle"),
     btnAutoTune: $("btnAutoTune"),
+    btnRemoveBg: $("btnRemoveBg"),
+    lblRemoveBg: $("lblRemoveBg"),
     btnResetOriginal: $("btnResetOriginal"),
     rngBright: $("rngBright"),
     rngContrast: $("rngContrast"),
@@ -238,13 +244,51 @@
     if (state.checkedIds.size > 0) {
       return state.documents.filter((d) => state.checkedIds.has(d.id));
     }
+    if (state.pdfEmptyExplicit) {
+      return [];
+    }
     return state.documents;
   }
 
   function getPdfDocIdsPayload() {
-    return state.checkedIds.size > 0
-      ? state.documents.filter((d) => state.checkedIds.has(d.id)).map((d) => d.id)
-      : [];
+    if (state.checkedIds.size > 0) {
+      return state.documents.filter((d) => state.checkedIds.has(d.id)).map((d) => d.id);
+    }
+    return [];
+  }
+
+  function removeIdsFromPdfOrder(idsToRemove) {
+    const removeSet = new Set(idsToRemove || []);
+    if (!removeSet.size) return;
+
+    // Nếu đang ở chế độ mặc định "chọn tất cả" (checkedIds rỗng), cụ thể hóa sang danh sách hiện tại trước khi bỏ bớt
+    if (state.checkedIds.size === 0 && !state.pdfEmptyExplicit) {
+      state.documents.forEach((d) => state.checkedIds.add(d.id));
+    }
+
+    let removed = 0;
+    removeSet.forEach((id) => {
+      if (state.checkedIds.delete(id)) removed++;
+      state.pdfSelectedIds.delete(id);
+    });
+    if (!removed) return;
+
+    if (state.checkedIds.size === 0) {
+      state.pdfEmptyExplicit = true;
+    }
+
+    const remainingTargets = getPdfTargetDocs();
+    const totalPages = Math.max(1, Math.ceil(remainingTargets.length / state.pdf.imagesPerPage));
+    state.pdf.pageIndex = Math.max(0, Math.min(state.pdf.pageIndex, totalPages - 1));
+    state.pdfLastSelectedPos = -1;
+
+    renderAll();
+    refreshPdfPreview();
+    showToast(
+      removed > 1
+        ? `Đã xóa ${removed} ảnh khỏi danh sách ghép ảnh.`
+        : "Đã xóa 1 ảnh khỏi danh sách ghép ảnh."
+    );
   }
 
   // ------------------------------------------------------------------
@@ -303,6 +347,15 @@
           : `Tối ưu ảnh tự động${suffix}`,
         shortcut: "T",
         action: () => runEdit("auto_tune", {}, "Đang tối ưu ảnh…"),
+      },
+      {
+        label: `Xóa nền (Remove Background)${suffix}`,
+        action: () =>
+          runEdit(
+            "remove_bg",
+            {},
+            multiTarget ? `Đang xóa nền (${state.checkedIds.size} ảnh)…` : "Đang xóa nền…"
+          ),
       },
       {
         label:
@@ -453,6 +506,9 @@
   }
 
   function getUnselectedDocsForPdf() {
+    if (state.pdfEmptyExplicit && state.checkedIds.size === 0) {
+      return state.documents.slice();
+    }
     if (state.checkedIds.size === 0) return [];
     return state.documents.filter((d) => !state.checkedIds.has(d.id));
   }
@@ -464,7 +520,7 @@
       return;
     }
     pdfAddPickedIds = new Set();
-    el.pdfAddSub.textContent = `Còn ${remaining.length} ảnh trong mục Chỉnh sửa ảnh chưa được thêm (bấm vào ảnh để chọn).`;
+    el.pdfAddSub.textContent = `Còn ${remaining.length} ảnh trong mục Chỉnh sửa ảnh (bấm để chọn nhiều • nhấp đúp ảnh để chọn ngay).`;
     renderPdfAddModalGrid(remaining);
     el.pdfAddModalBackdrop.classList.remove("hidden");
   }
@@ -474,29 +530,7 @@
     pdfAddPickedIds.clear();
   }
 
-  function renderPdfAddModalGrid(remaining) {
-    el.pdfAddGrid.innerHTML = "";
-    remaining.forEach((doc) => {
-      const picked = pdfAddPickedIds.has(doc.id);
-      const card = document.createElement("div");
-      card.className = "pdf-add-card" + (picked ? " selected" : "");
-      card.innerHTML = `
-        <div class="pdf-order-thumb-box">
-          <img src="/api/image/${doc.id}/current?v=${doc.version}&max=300" alt="" draggable="false" loading="lazy" decoding="async" />
-        </div>
-        <div class="pdf-order-name" title="${escapeHtml(doc.name)}">${escapeHtml(doc.name)}</div>
-      `;
-      card.onclick = () => {
-        if (pdfAddPickedIds.has(doc.id)) {
-          pdfAddPickedIds.delete(doc.id);
-        } else {
-          pdfAddPickedIds.add(doc.id);
-        }
-        renderPdfAddModalGrid(remaining);
-      };
-      el.pdfAddGrid.appendChild(card);
-    });
-
+  function updatePdfAddModalFooter(remaining) {
     const n = pdfAddPickedIds.size;
     el.btnConfirmPdfAdd.disabled = n === 0;
     el.btnConfirmPdfAdd.textContent = n > 0 ? `Thêm ${n} ảnh` : "Thêm vào danh sách";
@@ -508,13 +542,52 @@
       } else {
         remaining.forEach((d) => pdfAddPickedIds.add(d.id));
       }
-      renderPdfAddModalGrid(remaining);
+      el.pdfAddGrid.querySelectorAll(".pdf-add-card").forEach((c) => {
+        c.classList.toggle("selected", pdfAddPickedIds.has(c.dataset.docId));
+      });
+      updatePdfAddModalFooter(remaining);
     };
+  }
+
+  function renderPdfAddModalGrid(remaining) {
+    el.pdfAddGrid.innerHTML = "";
+    remaining.forEach((doc) => {
+      const picked = pdfAddPickedIds.has(doc.id);
+      const card = document.createElement("div");
+      card.className = "pdf-add-card" + (picked ? " selected" : "");
+      card.dataset.docId = doc.id;
+      card.title = `${doc.name} — Nhấp để chọn nhiều • Nhấp đúp để thêm ngay`;
+      card.innerHTML = `
+        <div class="pdf-order-thumb-box">
+          <img src="/api/image/${doc.id}/current?v=${doc.version}&max=300" alt="" draggable="false" loading="lazy" decoding="async" />
+        </div>
+        <div class="pdf-order-name" title="${escapeHtml(doc.name)}">${escapeHtml(doc.name)}</div>
+      `;
+      card.addEventListener("click", () => {
+        if (pdfAddPickedIds.has(doc.id)) {
+          pdfAddPickedIds.delete(doc.id);
+        } else {
+          pdfAddPickedIds.add(doc.id);
+        }
+        card.classList.toggle("selected", pdfAddPickedIds.has(doc.id));
+        updatePdfAddModalFooter(remaining);
+      });
+      card.addEventListener("dblclick", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        pdfAddPickedIds.add(doc.id);
+        confirmPdfAddImages();
+      });
+      el.pdfAddGrid.appendChild(card);
+    });
+
+    updatePdfAddModalFooter(remaining);
   }
 
   function confirmPdfAddImages() {
     if (!pdfAddPickedIds.size) return;
     const addedCount = pdfAddPickedIds.size;
+    state.pdfEmptyExplicit = false;
     pdfAddPickedIds.forEach((id) => state.checkedIds.add(id));
     closePdfAddModal();
     renderAll();
@@ -620,6 +693,10 @@
     state.selectedIndex = data.selectedIndex;
     const validIds = new Set(state.documents.map((d) => d.id));
     state.checkedIds = new Set([...state.checkedIds].filter((id) => validIds.has(id)));
+    state.pdfSelectedIds = new Set([...state.pdfSelectedIds].filter((id) => validIds.has(id)));
+    if (state.checkedIds.size > 0 || state.documents.length === 0) {
+      state.pdfEmptyExplicit = false;
+    }
     if (data.settings) {
       state.settings = data.settings;
       el.rngTolerance.value = data.settings.cropTolerance;
@@ -714,6 +791,7 @@
       el.rngAngle,
       el.btnApplyAngle,
       el.btnAutoTune,
+      el.btnRemoveBg,
       el.btnResetOriginal,
       el.btnApplyAdjust,
       el.btnResetAdjust,
@@ -725,6 +803,12 @@
         state.viewMode === "grid" && gridSelCount > 1
           ? `Crop ảnh tự động (${gridSelCount} ảnh)`
           : "Crop ảnh tự động";
+    }
+    if (el.lblRemoveBg) {
+      el.lblRemoveBg.textContent =
+        state.viewMode === "grid" && gridSelCount > 1
+          ? `Xóa nền (${gridSelCount} ảnh)`
+          : "Xóa nền";
     }
     let activeDocMode = null;
     let isAutoTuned = false;
@@ -823,6 +907,7 @@
   }
 
   function selectAllGridChecks() {
+    state.pdfEmptyExplicit = false;
     state.documents.forEach((d) => state.checkedIds.add(d.id));
     renderAll();
     if (state.mode === "pdf") {
@@ -832,7 +917,9 @@
   }
 
   function clearAllGridChecks() {
+    state.pdfEmptyExplicit = false;
     state.checkedIds.clear();
+    state.pdfSelectedIds.clear();
     state.lastCheckedIdx = -1;
     renderAll();
     if (state.mode === "pdf") {
@@ -1160,17 +1247,26 @@
       return;
     }
 
-    // Chỉ hiển thị đúng các ảnh đã chọn từ mục Chỉnh sửa ảnh (nếu không chọn ảnh nào thì hiển thị toàn bộ)
+    // Chỉ hiển thị đúng các ảnh đã chọn từ mục Chỉnh sửa ảnh (hoặc trống nếu người dùng vừa xóa hết khỏi danh sách ghép)
     const targets = getPdfTargetDocs();
+    const targetIdSet = new Set(targets.map((d) => d.id));
+    state.pdfSelectedIds = new Set([...state.pdfSelectedIds].filter((id) => targetIdSet.has(id)));
+
     const totalPages = Math.max(1, state.pdf.totalPages || Math.ceil(targets.length / state.pdf.imagesPerPage));
     const curPage = Math.min(state.pdf.pageIndex, totalPages - 1);
-    el.pdfPageLabel.textContent = `Trang ${curPage + 1} / ${totalPages}`;
-    el.btnPdfPrevPage.disabled = curPage <= 0;
-    el.btnPdfNextPage.disabled = curPage >= totalPages - 1;
+    el.pdfPageLabel.textContent = targets.length ? `Trang ${curPage + 1} / ${totalPages}` : "0 trang";
+    el.btnPdfPrevPage.disabled = targets.length === 0 || curPage <= 0;
+    el.btnPdfNextPage.disabled = targets.length === 0 || curPage >= totalPages - 1;
 
     const remaining = getUnselectedDocsForPdf();
-    el.pdfOrderWrap.classList.toggle("hidden", targets.length === 0);
+    el.pdfOrderWrap.classList.remove("hidden");
     if (el.pdfOrderCount) el.pdfOrderCount.textContent = `${targets.length} ảnh`;
+    if (el.btnPdfRemoveSelected) {
+      const selCount = state.pdfSelectedIds.size;
+      const canRem = selCount > 0 || (targets.length > 0 && currentDoc() && targetIdSet.has(currentDoc().id));
+      el.btnPdfRemoveSelected.disabled = !canRem;
+      el.btnPdfRemoveSelected.textContent = selCount > 1 ? `Xóa (${selCount})` : "Xóa";
+    }
     if (el.btnPdfAddImages) {
       el.btnPdfAddImages.disabled = remaining.length === 0;
       el.btnPdfAddImages.title =
@@ -1179,7 +1275,6 @@
           : "Tất cả ảnh trong mục Chỉnh sửa ảnh đã có trong danh sách ghép ảnh";
     }
     el.pdfOrderTrack.innerHTML = "";
-    if (!targets.length) return;
 
     const perPage = state.pdf.imagesPerPage;
     const pageStart = curPage * perPage;
@@ -1191,19 +1286,20 @@
 
     targets.forEach((doc, pos) => {
       const realIdx = idToRealIdx.get(doc.id);
-      const isFocused = realIdx === state.selectedIndex;
+      const isSelected = state.pdfSelectedIds.size > 0 ? state.pdfSelectedIds.has(doc.id) : realIdx === state.selectedIndex;
       const onCurPage = pos >= pageStart && pos < pageEnd;
       const item = document.createElement("div");
       item.className =
         "pdf-order-item" +
-        (isFocused ? " selected" : "") +
+        (isSelected ? " selected" : "") +
         (onCurPage ? " on-page" : "");
       item.draggable = true;
-      item.title = `${pos + 1}. ${doc.name} — Kéo thả để sắp xếp thứ tự ghép ảnh`;
+      item.title = `${pos + 1}. ${doc.name} — Kéo thả để sắp xếp • Bấm chọn (⌘/Ctrl+Bấm chọn nhiều) hoặc bấm × để bỏ bớt`;
       item.innerHTML = `
         <div class="pdf-order-thumb-box">
           <img src="/api/image/${doc.id}/current?v=${doc.version}&max=300" alt="" draggable="false" loading="lazy" decoding="async" />
           <span class="pdf-order-num">${pos + 1}</span>
+          <button type="button" class="pdf-remove-btn" title="Bỏ ảnh này khỏi danh sách ghép ảnh">✕</button>
           <div class="pdf-order-nudges">
             ${pos > 0 ? '<button type="button" class="pdf-nudge-btn nudge-left" title="Đưa lên trước">‹</button>' : ""}
             ${pos < targets.length - 1 ? '<button type="button" class="pdf-nudge-btn nudge-right" title="Đưa ra sau">›</button>' : ""}
@@ -1212,10 +1308,36 @@
         <div class="pdf-order-name">${escapeHtml(doc.name)}</div>
       `;
 
-      // Bấm chọn ảnh trong cột sắp xếp PDF để xem vị trí/đường dẫn và nhảy tới trang PDF tương ứng (không làm mất danh sách đang ghép)
+      const btnRem = item.querySelector(".pdf-remove-btn");
+      if (btnRem) {
+        btnRem.onclick = (e) => {
+          e.stopPropagation();
+          removeIdsFromPdfOrder([doc.id]);
+        };
+      }
+
+      // Bấm chọn ảnh trong cột sắp xếp (hỗ trợ ⌘/Ctrl+Bấm, Shift+Bấm để chọn nhiều và bấm "Xóa" bỏ bớt)
       item.addEventListener("click", async (e) => {
-        if (e.target.closest(".pdf-nudge-btn")) return;
+        if (e.target.closest(".pdf-nudge-btn") || e.target.closest(".pdf-remove-btn")) return;
         e.stopPropagation();
+
+        if (e.shiftKey && state.pdfLastSelectedPos >= 0 && state.pdfLastSelectedPos < targets.length) {
+          const lo = Math.min(state.pdfLastSelectedPos, pos);
+          const hi = Math.max(state.pdfLastSelectedPos, pos);
+          if (!(e.metaKey || e.ctrlKey)) state.pdfSelectedIds.clear();
+          for (let i = lo; i <= hi; i++) state.pdfSelectedIds.add(targets[i].id);
+        } else if (e.metaKey || e.ctrlKey) {
+          if (state.pdfSelectedIds.has(doc.id)) {
+            state.pdfSelectedIds.delete(doc.id);
+          } else {
+            state.pdfSelectedIds.add(doc.id);
+          }
+          state.pdfLastSelectedPos = pos;
+        } else {
+          state.pdfSelectedIds.clear();
+          state.pdfSelectedIds.add(doc.id);
+          state.pdfLastSelectedPos = pos;
+        }
 
         const targetPage = Math.floor(pos / perPage);
         const pageChanged = targetPage !== state.pdf.pageIndex;
@@ -2245,8 +2367,8 @@
           state.mode === "edit" && state.viewMode === "single" && !state.quadCrop.active && state.zoom <= 1.05;
         const canSwipePdf = state.mode === "pdf" && state.zoom <= 1.05;
 
-        // Màn hình xem trước Ghép ảnh: cuộn dọc bằng con lăn chuột / trackpad để chuyển trang trước / sau
-        if (canSwipePdf && absY >= absX && absY > 1.5) {
+        // Cuộn dọc bằng con lăn chuột / trackpad: chuyển ảnh đang xem (Chỉnh sửa ảnh) hoặc chuyển trang xem trước (Ghép ảnh)
+        if ((canSwipeSingle || canSwipePdf) && absY >= absX && absY > 1.5) {
           clearTimeout(pdfWheelUnlockTimer);
           pdfWheelUnlockTimer = setTimeout(() => {
             pdfWheelLocked = false;
@@ -2278,7 +2400,11 @@
             pdfWheelAccumY = 0;
             pdfWheelLocked = true;
             pdfWheelLastTriggerAt = now;
-            stepPdfPreviewPage(dir);
+            if (canSwipeSingle) {
+              stepSelectedImage(dir, true);
+            } else {
+              stepPdfPreviewPage(dir);
+            }
           }
           return;
         }
@@ -2675,6 +2801,11 @@
           disabled: !hasDocs,
           action: () => el.btnAutoTune.click(),
         },
+        {
+          label: "Xóa nền (Remove Background)",
+          disabled: !hasDocs,
+          action: () => el.btnRemoveBg.click(),
+        },
         { sep: true },
         { label: "Khôi phục mặc định…", action: () => resetAppDefaults() },
       ];
@@ -2939,6 +3070,15 @@
     };
 
     el.btnAutoTune.onclick = () => runEdit("auto_tune", {}, "Đang tối ưu ảnh…");
+    el.btnRemoveBg.onclick = () => {
+      const count = state.viewMode === "grid" ? state.checkedIds.size : currentDoc() ? 1 : 0;
+      if (count === 0) {
+        showToast("Hãy bấm chọn ít nhất 1 hình ảnh để xóa nền.");
+        return;
+      }
+      const label = count > 1 ? `Đang xóa nền (${count} ảnh)…` : "Đang xóa nền…";
+      runEdit("remove_bg", {}, label);
+    };
     document.querySelectorAll(".doc-mode-btn").forEach((btn) => {
       btn.onclick = () => runEdit("doc_mode", { mode: btn.dataset.docMode }, "Đang xử lý chế độ tài liệu…");
     });
@@ -2982,6 +3122,18 @@
       };
     });
     el.btnPdfAddImages.onclick = openPdfAddModal;
+    el.btnPdfRemoveSelected.onclick = () => {
+      const targets = getPdfTargetDocs();
+      if (!targets.length) return;
+      if (state.pdfSelectedIds.size > 0) {
+        removeIdsFromPdfOrder([...state.pdfSelectedIds]);
+        return;
+      }
+      const cur = currentDoc();
+      if (cur && targets.some((d) => d.id === cur.id)) {
+        removeIdsFromPdfOrder([cur.id]);
+      }
+    };
     el.btnClosePdfAdd.onclick = closePdfAddModal;
     el.btnCancelPdfAdd.onclick = closePdfAddModal;
     el.btnConfirmPdfAdd.onclick = confirmPdfAddImages;
@@ -3149,6 +3301,19 @@
           setGridTileSize(230);
         } else {
           setZoom(1);
+        }
+      } else if (!mod && !inInput && !state.quadCrop.active && state.mode === "pdf" && (e.key === "Delete" || e.key === "Backspace")) {
+        const targets = getPdfTargetDocs();
+        if (targets.length) {
+          e.preventDefault();
+          if (state.pdfSelectedIds.size > 0) {
+            removeIdsFromPdfOrder([...state.pdfSelectedIds]);
+          } else {
+            const cur = currentDoc();
+            if (cur && targets.some((d) => d.id === cur.id)) {
+              removeIdsFromPdfOrder([cur.id]);
+            }
+          }
         }
       } else if (!mod && !inInput && !state.quadCrop.active && state.mode === "edit" && currentDoc() && keyLow === "r") {
         e.preventDefault();

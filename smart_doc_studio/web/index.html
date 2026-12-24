@@ -103,7 +103,10 @@
             <span class="panel-heading">THỨ TỰ GHÉP ẢNH</span>
             <span id="pdfOrderCount" class="pdf-order-count">0 ảnh</span>
           </div>
-          <button type="button" id="btnPdfAddImages" class="pdf-add-hdr-btn" title="Thêm ảnh từ mục Chỉnh sửa ảnh">+ Thêm</button>
+          <div class="pdf-order-hdr-actions">
+            <button type="button" id="btnPdfRemoveSelected" class="pdf-rem-hdr-btn" title="Xóa bớt ảnh đang chọn khỏi danh sách ghép ảnh (Delete)" disabled>Xóa</button>
+            <button type="button" id="btnPdfAddImages" class="pdf-add-hdr-btn" title="Thêm ảnh từ mục Chỉnh sửa ảnh">+ Thêm</button>
+          </div>
         </div>
         <div id="pdfOrderTrack" class="pdf-order-grid"></div>
       </aside>
@@ -264,6 +267,16 @@
                 <path d="m3 21 9-9"/><path d="M12.2 6.2 11 5"/>
               </svg>
               <span>Tối ưu ảnh tự động</span>
+            </button>
+
+            <button id="btnRemoveBg" class="primary-glass-btn remove-bg-btn" disabled title="Tách chủ thể và xóa nền thành trong suốt (100% offline)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="3"/>
+                <path d="M3 9h18M3 15h18M9 3v18M15 3v18" opacity="0.32"/>
+                <circle cx="12" cy="10" r="2.6" fill="currentColor" stroke="none"/>
+                <path d="M7.5 18.5c.8-2.6 2.5-4 4.5-4s3.7 1.4 4.5 4" fill="currentColor" stroke="none"/>
+              </svg>
+              <span id="lblRemoveBg">Xóa nền</span>
             </button>
 
             <div class="sub-label">Chế độ tài liệu (Hiệu ứng bản quét)</div>
