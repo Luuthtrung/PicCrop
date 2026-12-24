@@ -22,6 +22,11 @@ import zipfile
 from pathlib import Path
 from typing import Dict, List, Set
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from smart_doc_studio import __app_name__, __author__, __email__, __version__
