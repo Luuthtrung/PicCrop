@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PicCrop</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Nền kính mờ cho chế độ dự phòng ngoài macOS native -->
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+
+  <!-- Lớp kéo thả tệp ảnh -->
+  <div id="dropOverlay" class="drop-overlay hidden">
+    <div class="drop-card glass">
+      <svg class="drop-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+        <polyline points="17 8 12 3 7 8"/>
+        <line x1="12" y1="3" x2="12" y2="15"/>
+      </svg>
+      <div class="drop-title">Thả ảnh vào đây để mở</div>
+      <div class="drop-sub">Hỗ trợ mở nhiều ảnh cùng lúc • Bấm ⌘T / Ctrl+T để Crop ảnh tự động</div>
+    </div>
+  </div>
+
+  <!-- Khung ứng dụng chính -->
+  <div class="app-shell">
+    <!-- Thanh công cụ nổi phong cách macOS 27 -->
+    <header class="topbar">
+      <!-- Cụm giữa ứng dụng: Chuyển chế độ Chỉnh sửa ảnh / Ghép PDF -->
+      <div class="center-cluster">
+        <div class="glass-capsule segmented-shell">
+          <div class="segmented" id="modeSegmented">
+            <div class="seg-thumb" id="segThumb"></div>
+            <button class="seg-btn active" data-mode="edit">Chỉnh sửa ảnh</button>
+            <button class="seg-btn" data-mode="pdf">Ghép PDF</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cụm phải -->
+      <div class="glass-capsule topbar-right">
+        <button id="btnUndo" class="icon-btn" title="Hoàn tác (⌘Z / Ctrl+Z)" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="9 14 4 9 9 4"/>
+            <path d="M20 20v-7a4 4 0 0 0-4-4H4"/>
+          </svg>
+        </button>
+        <button id="btnRedo" class="icon-btn" title="Làm lại (⌘⇧Z / Ctrl+Y)" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 14 20 9 15 4"/>
+            <path d="M4 20v-7a4 4 0 0 1 4-4h12"/>
+          </svg>
+        </button>
+        <button id="btnCompare" class="pill-btn" title="So sánh với ảnh gốc" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+          <span>Ảnh gốc</span>
+        </button>
+        <span class="capsule-sep"></span>
+        <button id="btnSave" class="pill-btn" title="Lưu ghi đè lên tệp gốc (⌘S / Ctrl+S)" disabled>
+          <span>Save</span>
+        </button>
+        <button id="btnSaveAs" class="pill-btn" title="Lưu thành tệp mới (⌘⇧S / Ctrl+Shift+S)" disabled>
+          <span>Save As</span>
+        </button>
+        <span class="capsule-sep"></span>
+        <button id="btnTheme" class="icon-btn" title="Đổi giao diện Sáng / Tối">
+          <svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+        <button id="btnToggleInspector" class="icon-btn active" title="Ẩn/Hiện bảng công cụ bên phải">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="3"/>
+            <line x1="15" y1="4" x2="15" y2="20"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Vùng làm việc chính: Cột sắp xếp PDF bên trái (khi ở Ghép PDF) + Trung tâm (Xem trước) + Bảng công cụ phải -->
+    <main class="workspace">
+      <!-- Cột sắp xếp thứ tự ảnh dạng lưới dọc 2 × n bên trái (chỉ hiện ở màn hình Ghép PDF) -->
+      <aside id="pdfOrderWrap" class="floating-panel pdf-order-sidebar glass hidden">
+        <div class="panel-header pdf-order-header">
+          <div class="pdf-order-title-group">
+            <span class="panel-heading">THỨ TỰ GHÉP PDF</span>
+            <span id="pdfOrderCount" class="pdf-order-count">0 ảnh</span>
+          </div>
+          <button type="button" id="btnPdfAddImages" class="pdf-add-hdr-btn" title="Thêm ảnh từ mục Chỉnh sửa ảnh">+ Thêm</button>
+        </div>
+        <div id="pdfOrderTrack" class="pdf-order-grid"></div>
+      </aside>
+
+      <section class="stage" id="stage">
+        <!-- Màn hình khởi đầu tối giản -->
+        <div id="emptyState" class="empty-state">
+          <div class="empty-glass glass">
+            <h1>PicCrop</h1>
+            <div class="empty-actions">
+              <button id="btnEmptyOpen" class="accent-pill-btn lg">Chọn ảnh từ máy tính</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Lưới xem toàn bộ ảnh (kiểu chọn ảnh Apple Photos) -->
+        <div id="gridWrap" class="grid-wrap hidden">
+          <div id="gridMarquee" class="grid-marquee hidden"></div>
+          <div id="photoGrid" class="photo-grid"></div>
+          <div class="grid-footer-hint">Bấm chọn ảnh (⌘+Bấm, Shift+Bấm hoặc kéo khung để chọn nhiều) • Nhấp đúp ảnh để xem lớn • Nhấp đúp khoảng trống để thêm ảnh</div>
+        </div>
+
+        <!-- Chế độ xem đơn kiểu Apple Photos / Xem trước trang PDF -->
+        <div id="viewerWrap" class="viewer-wrap hidden">
+          <!-- Thanh nổi trên cùng kiểu Apple Photos (chỉ hiện ở chế độ xem đơn) -->
+          <div id="singleTopOverlay" class="single-top-overlay hidden">
+            <div class="single-top-left glass-capsule">
+              <button id="btnSingleBack" class="single-back-btn" title="Quay về lưới ảnh (Esc hoặc nhấp đúp ảnh)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="15 18 9 12 15 6"/>
+                </svg>
+                <span>Lưới ảnh</span>
+              </button>
+              <span class="capsule-sep"></span>
+              <span id="singleCounter" class="single-counter">1 / 1</span>
+            </div>
+
+            <div class="single-top-right glass-capsule" title="Thu phóng ảnh bằng nút hoặc thanh kéo">
+              <button id="btnSingleZoomOut" class="icon-btn sm-icon" title="Thu nhỏ (-)">−</button>
+              <input id="rngSingleZoom" type="range" min="50" max="400" step="5" value="100" class="mac-slider single-zoom-slider" />
+              <button id="btnSingleZoomIn" class="icon-btn sm-icon" title="Phóng to (+)">+</button>
+              <button id="btnSingleZoomReset" class="single-zoom-pct" title="Đặt lại vừa khung (⌘0)">100%</button>
+            </div>
+          </div>
+
+          <div id="compareBadge" class="floating-badge glass hidden">ĐANG XEM ẢNH GỐC</div>
+
+          <!-- Thanh phân trang nổi trên cùng ở chế độ Ghép PDF -->
+          <div id="pdfTopPager" class="pdf-top-pager glass-capsule hidden">
+            <button id="btnPdfPrevPage" class="icon-btn sm-icon" title="Trang trước">◀</button>
+            <span id="pdfPageLabel" class="pdf-page-label">Trang 1 / 1</span>
+            <button id="btnPdfNextPage" class="icon-btn sm-icon" title="Trang sau">▶</button>
+          </div>
+
+          <!-- Mũi tên chuyển ảnh trái / phải nổi trên mép kiểu Apple Photos -->
+          <button id="btnSinglePrev" class="stage-nav-arrow prev glass hidden" title="Ảnh trước (← hoặc vuốt 2 ngón sang phải)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6"/>
+            </svg>
+          </button>
+          <button id="btnSingleNext" class="stage-nav-arrow next glass hidden" title="Ảnh sau (→ hoặc vuốt 2 ngón sang trái)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="9 18 15 12 9 6"/>
+            </svg>
+          </button>
+
+          <div id="stageViewport" class="stage-viewport">
+            <img id="stageImage" class="stage-image" alt="Xem trước" draggable="false" />
+          </div>
+
+          <!-- Dải ảnh thu nhỏ (Filmstrip Scrubber) dưới đáy kiểu Apple Photos -->
+          <div id="filmstripWrap" class="filmstrip-wrap glass hidden">
+            <div id="filmstripTrack" class="filmstrip-track"></div>
+          </div>
+        </div>
+
+        <!-- Trình chỉnh 4 góc có kính lúp phóng đại -->
+        <div id="quadCropWrap" class="quad-crop-wrap hidden">
+          <div class="floating-badge glass">CHỈNH 4 GÓC TÀI LIỆU • KÉO CÁC CHẤM TRÒN ĐỂ CĂN MÉP CHÍNH XÁC</div>
+          <canvas id="quadCanvas" class="quad-canvas"></canvas>
+        </div>
+
+        <!-- Thanh công cụ nổi phía dưới (thuần điều hướng, thu phóng & chọn nhanh) -->
+        <div id="bottomDock" class="bottom-dock glass-capsule hidden"></div>
+      </section>
+
+      <!-- Bảng công cụ nổi bên phải -->
+      <aside id="rightInspector" class="floating-panel inspector glass">
+        <!-- BẢNG CHỈNH SỬA ẢNH -->
+        <div id="editInspectorBody" class="inspector-scroll">
+          <!-- Thanh báo số ảnh đang được tick chọn -->
+          <div id="multiSelectBanner" class="multi-select-banner hidden">
+            <span id="multiSelectText">Đang chọn 0 ảnh</span>
+            <button id="btnClearChecks" class="mini-text-btn" style="color:var(--accent)">Bỏ chọn</button>
+          </div>
+
+          <!-- Mục 1: Crop ảnh tự động -->
+          <div class="insp-section">
+            <div class="insp-label">CROP ẢNH TỰ ĐỘNG</div>
+
+            <button id="btnAutoCropSmart" class="primary-glass-btn" disabled title="Crop ảnh tự động (⌘T / Ctrl+T)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6 2v4H2"/>
+                <path d="M18 2v4h4"/>
+                <path d="M6 22v-4H2"/>
+                <path d="M18 22v-4h4"/>
+                <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+              </svg>
+              <span id="lblAutoCropSmart">Crop ảnh tự động</span>
+            </button>
+
+            <button id="btnOpenQuadCrop" class="soft-btn full" disabled>Chỉnh 4 góc (Kính lúp)</button>
+
+            <div class="slider-block">
+              <div class="slider-head">
+                <span>Độ nhạy mép</span>
+                <span id="valTolerance">24</span>
+              </div>
+              <input id="rngTolerance" type="range" min="8" max="55" value="24" class="mac-slider" />
+            </div>
+          </div>
+
+          <div class="insp-divider"></div>
+
+          <!-- Mục 2: Xoay & Lật ảnh -->
+          <div class="insp-section">
+            <div class="insp-label">XOAY &amp; LẬT ẢNH</div>
+
+            <button id="btnRotCW" class="soft-btn full" disabled title="Xoay phải 90°">↻ Xoay phải 90°</button>
+
+            <div class="two-col">
+              <button id="btnFlipH" class="soft-btn" disabled>⇄ Lật ngang</button>
+              <button id="btnFlipV" class="soft-btn" disabled>⇅ Lật dọc</button>
+            </div>
+
+            <button id="btnDeskew" class="soft-btn full" disabled>Tự động cân thẳng trang</button>
+
+            <div class="slider-block">
+              <div class="slider-head">
+                <span>Xoay góc tinh chỉnh</span>
+                <span id="valAngle">0.0°</span>
+              </div>
+              <input id="rngAngle" type="range" min="-45" max="45" step="0.5" value="0" class="mac-slider" disabled />
+              <button id="btnApplyAngle" class="soft-btn sm full" disabled>Áp dụng xoay</button>
+            </div>
+          </div>
+
+          <div class="insp-divider"></div>
+
+          <!-- Mục 3: Tối ưu ảnh & Chế độ tài liệu -->
+          <div class="insp-section">
+            <div class="insp-label">TỐI ƯU ẢNH &amp; CHẾ ĐỘ TÀI LIỆU</div>
+
+            <button id="btnAutoTune" class="primary-glass-btn" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M15 4V2"/><path d="M15 16v-2"/><path d="M8 9h2"/><path d="M20 9h2"/>
+                <path d="M17.8 11.8 19 13"/><path d="M15 9h.01"/><path d="M17.8 6.2 19 5"/>
+                <path d="m3 21 9-9"/><path d="M12.2 6.2 11 5"/>
+              </svg>
+              <span>Tối ưu ảnh tự động</span>
+            </button>
+
+            <div class="sub-label">Chế độ tài liệu (Hiệu ứng bản quét)</div>
+            <div class="three-col">
+              <button class="soft-btn doc-mode-btn" data-doc-mode="magic_color" disabled>Màu nét</button>
+              <button class="soft-btn doc-mode-btn" data-doc-mode="grayscale" disabled>Xám sạch</button>
+              <button class="soft-btn doc-mode-btn" data-doc-mode="bw" disabled>Đen trắng</button>
+            </div>
+
+            <button id="btnResetOriginal" class="soft-btn full subtle-btn" disabled>Khôi phục ảnh gốc</button>
+          </div>
+
+          <div class="insp-divider"></div>
+
+          <!-- Mục 4: Tinh chỉnh ánh sáng & màu -->
+          <details class="insp-accordion">
+            <summary class="insp-label clickable">TINH CHỈNH ÁNH SÁNG &amp; MÀU</summary>
+            <div class="accordion-body">
+              <div class="slider-block">
+                <div class="slider-head"><span>Độ sáng</span><span id="valBright">100%</span></div>
+                <input id="rngBright" type="range" min="0.4" max="1.8" step="0.02" value="1" class="mac-slider" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-head"><span>Tương phản</span><span id="valContrast">100%</span></div>
+                <input id="rngContrast" type="range" min="0.4" max="1.8" step="0.02" value="1" class="mac-slider" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-head"><span>Độ sắc nét</span><span id="valSharp">100%</span></div>
+                <input id="rngSharp" type="range" min="0.4" max="2.2" step="0.05" value="1" class="mac-slider" />
+              </div>
+              <div class="slider-block">
+                <div class="slider-head"><span>Độ bão hòa</span><span id="valSat">100%</span></div>
+                <input id="rngSat" type="range" min="0.0" max="2.0" step="0.05" value="1" class="mac-slider" />
+              </div>
+              <div class="two-col compact">
+                <button id="btnApplyAdjust" class="soft-btn sm" disabled>Áp dụng</button>
+                <button id="btnResetAdjust" class="soft-btn sm" disabled>Đặt lại</button>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- BẢNG GHÉP & XUẤT PDF -->
+        <div id="pdfInspectorBody" class="inspector-scroll hidden">
+          <!-- Bố cục 1, 2, 4, 6 ảnh/trang -->
+          <div class="insp-section">
+            <div class="insp-label">BỐ CỤC GHÉP ẢNH / TRANG</div>
+            <div class="layout-grid" id="pdfLayoutGrid">
+              <button class="layout-card active" data-layout="1">
+                <div class="mini-page grid-1"><span></span></div>
+                <strong>1 ảnh</strong>
+                <small>1 × 1</small>
+              </button>
+              <button class="layout-card" data-layout="2">
+                <div class="mini-page grid-2"><span></span><span></span></div>
+                <strong>2 ảnh</strong>
+                <small>1 × 2</small>
+              </button>
+              <button class="layout-card" data-layout="4">
+                <div class="mini-page grid-4"><span></span><span></span><span></span><span></span></div>
+                <strong>4 ảnh</strong>
+                <small>2 × 2</small>
+              </button>
+              <button class="layout-card" data-layout="6">
+                <div class="mini-page grid-6"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+                <strong>6 ảnh</strong>
+                <small>2 × 3</small>
+              </button>
+            </div>
+          </div>
+
+          <div class="insp-divider"></div>
+
+          <!-- Trang giấy & Độ phân giải -->
+          <div class="insp-section">
+            <div class="insp-label">TRANG GIẤY &amp; CHẤT LƯỢNG</div>
+
+            <div class="field-row">
+              <span>Khổ giấy</span>
+              <select id="selPageSize" class="mac-select">
+                <option value="A4" selected>A4</option>
+                <option value="Letter">Letter</option>
+                <option value="A5">A5</option>
+                <option value="Legal">Legal</option>
+              </select>
+            </div>
+
+            <div class="field-row">
+              <span>Hướng giấy</span>
+              <div class="mini-seg" id="segOrient">
+                <button class="mini-seg-btn active" data-orient="portrait">Dọc</button>
+                <button class="mini-seg-btn" data-orient="landscape">Ngang</button>
+              </div>
+            </div>
+
+            <div class="field-row">
+              <span>Độ phân giải</span>
+              <div class="mini-seg" id="segDpi">
+                <button class="mini-seg-btn" data-dpi="150">150</button>
+                <button class="mini-seg-btn active" data-dpi="200">200</button>
+                <button class="mini-seg-btn" data-dpi="300">300</button>
+              </div>
+            </div>
+
+            <div class="field-row">
+              <span>Khớp ảnh</span>
+              <div class="mini-seg" id="segFit">
+                <button class="mini-seg-btn active" data-fit="contain">Vừa khung</button>
+                <button class="mini-seg-btn" data-fit="cover">Lấp đầy</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="insp-divider"></div>
+
+          <!-- Lề & Hiển thị -->
+          <div class="insp-section">
+            <div class="insp-label">LỀ &amp; HIỂN THỊ</div>
+
+            <div class="slider-block">
+              <div class="slider-head"><span>Lề trang</span><span id="valMargin">10 mm</span></div>
+              <input id="rngMargin" type="range" min="0" max="30" value="10" class="mac-slider" />
+            </div>
+
+            <div class="slider-block">
+              <div class="slider-head"><span>Khoảng cách giữa ảnh</span><span id="valSpacing">5 mm</span></div>
+              <input id="rngSpacing" type="range" min="0" max="20" value="5" class="mac-slider" />
+            </div>
+
+            <label class="toggle-row">
+              <span>Tự xoay ảnh khớp ô</span>
+              <input type="checkbox" id="chkAutoRotateCell" class="mac-switch" />
+            </label>
+            <label class="toggle-row">
+              <span>Viền mảnh quanh ảnh</span>
+              <input type="checkbox" id="chkDrawBorder" class="mac-switch" />
+            </label>
+            <label class="toggle-row">
+              <span>Đánh số trang</span>
+              <input type="checkbox" id="chkPageNumbers" class="mac-switch" />
+            </label>
+          </div>
+
+          <div class="insp-divider"></div>
+
+          <!-- Nút Save as PDF -->
+          <div class="insp-section">
+            <button id="btnExportPdf" class="accent-pill-btn full lg" disabled>Save as PDF</button>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Thanh trạng thái đường dẫn tệp ở dưới cùng ứng dụng -->
+    <footer id="statusBar" class="status-bar">
+      <div class="status-path-wrap" id="statusPathWrap" title="Nhấp để sao chép đường dẫn tệp">
+        <svg class="status-path-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+        </svg>
+        <span id="statusPath" class="status-path">Chưa mở tệp ảnh nào</span>
+      </div>
+      <span id="statusInfo" class="status-info"></span>
+    </footer>
+  </div>
+
+  <!-- Menu chuột phải phong cách macOS 27 khi nhấp chuột phải lên hình -->
+  <div id="imgContextMenu" class="ctx-menu glass hidden" role="menu"></div>
+
+  <!-- Hộp thoại xác nhận lưu ghi đè tệp gốc -->
+  <div id="confirmModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-sheet glass compact-modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <h2 id="confirmTitle">Xác nhận lưu ghi đè</h2>
+          <p id="confirmMessage" class="modal-sub"></p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btnConfirmCancel" class="pill-btn">Hủy</button>
+        <div class="modal-footer-right">
+          <button type="button" id="btnConfirmOk" class="accent-pill-btn">Lưu ghi đè</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hộp thoại đổi tên tệp ảnh -->
+  <div id="renameModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-sheet glass compact-modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <h2>Đổi tên tệp ảnh</h2>
+          <p id="renameSub" class="modal-sub">Nhập tên mới cho tệp ảnh (giữ nguyên phần mở rộng nếu không nhập)</p>
+        </div>
+        <button id="btnCloseRename" class="mini-icon-btn" title="Đóng">✕</button>
+      </div>
+      <div class="modal-body">
+        <input id="inpRename" type="text" class="mac-input" placeholder="Nhập tên tệp mới…" autocomplete="off" />
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btnCancelRename" class="pill-btn">Hủy</button>
+        <div class="modal-footer-right">
+          <button type="button" id="btnConfirmRename" class="accent-pill-btn">Đổi tên</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hộp thoại thêm ảnh từ mục Chỉnh sửa ảnh vào cột ghép PDF -->
+  <div id="pdfAddModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-sheet glass pdf-add-modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <h2>Thêm ảnh vào ghép PDF</h2>
+          <p id="pdfAddSub" class="modal-sub">Chọn thêm ảnh có sẵn từ mục Chỉnh sửa ảnh</p>
+        </div>
+        <button id="btnClosePdfAdd" class="mini-icon-btn" title="Đóng">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="pdfAddGrid" class="pdf-add-grid"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btnPdfAddSelectAll" class="pill-btn">Chọn tất cả</button>
+        <div class="modal-footer-right">
+          <button type="button" id="btnCancelPdfAdd" class="pill-btn">Hủy</button>
+          <button type="button" id="btnConfirmPdfAdd" class="accent-pill-btn" disabled>Thêm vào PDF</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Thông báo nổi -->
+  <div id="toast" class="toast glass hidden"></div>
+
+  <!-- Chỉ báo đang xử lý -->
+  <div id="busyPill" class="busy-pill glass hidden">
+    <span class="spinner"></span>
+    <span id="busyText">Đang xử lý…</span>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

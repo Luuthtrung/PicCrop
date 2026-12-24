@@ -1,0 +1,14 @@
+#!/Library/Frameworks/Python.framework/Versions/3.15/bin/python3
+"""Lệnh khởi chạy PicCrop từ Terminal (hỗ trợ truyền trực tiếp ảnh hoặc thư mục)."""
+
+import os
+import sys
+
+PROJECT_DIR = os.path.dirname(os.path.realpath(__file__))
+if PROJECT_DIR not in sys.path:
+    sys.path.insert(0, PROJECT_DIR)
+
+from smart_doc_studio.app import main
+
+if __name__ == "__main__":
+    main()

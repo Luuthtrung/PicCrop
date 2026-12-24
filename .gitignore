@@ -1,0 +1,17 @@
+# Build & packaging outputs
+dist/
+build/
+*.spec
+*.dmg
+*.exe
+smart_doc_studio/native_mac/*.app/
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+.venv*/
+venv/
+
+# macOS / OS metadata
+.DS_Store
+Thumbs.db
