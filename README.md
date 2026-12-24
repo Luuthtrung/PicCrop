@@ -1,6 +1,6 @@
-# SmartDoc Studio — Ứng dụng Xử lý Ảnh & Ghép PDF Offline (macOS 27 Liquid Glass)
+# SmartDoc Studio — Ứng dụng Xử lý Ảnh & Ghép PDF Offline
 
-Ứng dụng desktop viết bằng Python (`OpenCV`, `Pillow`, `NumPy` + giao diện **macOS 27 Liquid Glass** cục bộ), chạy **hoàn toàn offline** trên cả **Windows** và **macOS**, không cần internet.
+Ứng dụng desktop viết bằng Python (`OpenCV`, `Pillow`, `NumPy`), chạy **hoàn toàn offline** trên cả **Windows** và **macOS**, không cần internet.
 
 ## Tính năng nổi bật
 
@@ -8,7 +8,7 @@
    - **Tự động nhận diện 4 góc ngay khi mở ảnh**: Kết hợp 4 thuật toán offline (xóa chữ nội bộ + biên đa kênh LAB/HSV, GrabCut phân tách tiền cảnh khỏi bàn gỗ/bàn sáng/lộn xộn, giao điểm 4 cạnh Hough Lines, và quét viền phẳng) rồi chấm điểm độ bám cạnh & tương phản để bắt chính xác mép tờ tài liệu.
    - **Trình chỉnh 4 góc có kính lúp phóng to 2.5×** (*Chỉnh 4 góc*): Hiển thị ảnh gốc với 4 chấm kéo góc + 4 điểm kéo cạnh + **kính lúp phóng đại ngay phía trên con trỏ** giống Google Photos Android, nhấn `Enter` để nắn phẳng phối cảnh sắc nét.
    - Luôn giữ nguyên ảnh gốc trong lịch sử để Hoàn tác (`⌘Z`/`Ctrl+Z`) hoặc xem so sánh (`Gốc`) bất cứ lúc nào.
-2. **Giao diện macOS 27 Liquid Glass**
+2. **Giao diện Liquid Glass**
    - Các thanh công cụ nổi dạng viên thuốc trong suốt (`backdrop-filter`), viền phản xạ ánh sáng, hỗ trợ cả **Sáng (Light Liquid Glass)** và **Tối (Dark Liquid Glass)**, ẩn/hiện Sidebar & Inspector linh hoạt như Safari.
    - Hỗ trợ **kéo thả trực tiếp nhiều ảnh** từ Finder / Explorer vào cửa sổ ứng dụng.
 3. **Xoay & Lật ảnh**
