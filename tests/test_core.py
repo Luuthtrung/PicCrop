@@ -600,21 +600,6 @@ class TestOfflineDesktopServerAPI(unittest.TestCase):
             self.assertEqual(len(trashed_paths), 1)
             self.assertTrue(os.path.isfile(os.path.join(mock_trash_dir, "c.png")))
 
-            # Kiểm tra tích hợp Apple Photos import + export tạm thời để lưu ngược vào Apple Photos
-            ap_src = os.path.join(tmpdir, "ap_sample.png")
-            _make_sample_document_image(180, 220).save(ap_src)
-            st_ap = self._post_json(
-                "/api/apple-photos/import-paths",
-                {"items": [{"path": ap_src, "assetId": "APPLE-ASSET-1", "filename": "IMG_9999.HEIC"}], "replace": True},
-            )
-            self.assertEqual(st_ap["loadedCount"], 1)
-            self.assertEqual(st_ap["documents"][0]["source"], "apple_photos")
-            self.assertEqual(st_ap["documents"][0]["externalId"], "APPLE-ASSET-1")
-            exp_tmp = self._post_json("/api/export-temp-images", {"targetIds": [st_ap["documents"][0]["id"]]})
-            self.assertEqual(len(exp_tmp["paths"]), 1)
-            self.assertTrue(os.path.isfile(exp_tmp["paths"][0]))
-            os.remove(exp_tmp["paths"][0])
-
             # Kiểm tra API cây thư mục duyệt ảnh trực tiếp kiểu Finder (/api/fs/roots, /api/fs/children, /api/fs/browse)
             browse_root = os.path.join(tmpdir, "finder_root")
             browse_sub = os.path.join(browse_root, "sub_album")
@@ -624,6 +609,8 @@ class TestOfflineDesktopServerAPI(unittest.TestCase):
 
             roots_res = json.loads(self._get("/api/fs/roots").decode("utf-8"))
             self.assertIn("favorites", roots_res)
+            self.assertIn("cloudDrives", roots_res)
+            self.assertIn("networkDrives", roots_res)
             ch_res = json.loads(
                 self._get(f"/api/fs/children?path={urllib.request.quote(browse_root)}").decode("utf-8")
             )
@@ -645,25 +632,100 @@ class TestOfflineDesktopServerAPI(unittest.TestCase):
                         "defaultFolder": browse_sub,
                         "defaultFolderLabel": "sub_album",
                         "inspectorVisibleOnOpen": False,
+                        "folderSidebarWidth": 310,
                     },
                 )
                 self.assertEqual(st_def["settings"]["defaultFolder"], os.path.abspath(browse_sub))
                 self.assertFalse(st_def["settings"]["inspectorVisibleOnOpen"])
+                self.assertEqual(st_def["settings"]["folderSidebarWidth"], 310)
+                # Thêm & gỡ thư mục vào mục Yêu thích (lưu bền vững trong settings.json)
+                fav_add = self._post_json("/api/fs/favorites/add", {"path": browse_sub, "name": "Album Riêng"})
+                self.assertTrue(fav_add["ok"])
+                self.assertTrue(any(f["path"] == os.path.abspath(browse_sub) for f in fav_add["favorites"]))
                 roots_after = json.loads(self._get("/api/fs/roots").decode("utf-8"))
                 self.assertEqual(roots_after["savedDefaultFolder"], os.path.abspath(browse_sub))
                 self.assertEqual(roots_after["savedDefaultFolderLabel"], "sub_album")
+                self.assertTrue(any(f["path"] == os.path.abspath(browse_sub) for f in roots_after["favorites"]))
                 # Xác nhận đã ghi ra đĩa để giữ sau khi tắt mở lại app
                 with open(mock_cfg_path, "r", encoding="utf-8") as cf:
                     saved_json = json.load(cf)
                 self.assertEqual(saved_json["defaultFolder"], os.path.abspath(browse_sub))
                 self.assertFalse(saved_json["inspectorVisibleOnOpen"])
+                self.assertEqual(saved_json["folderSidebarWidth"], 310)
+                fav_rem = self._post_json("/api/fs/favorites/remove", {"path": browse_sub})
+                self.assertFalse(any(f["path"] == os.path.abspath(browse_sub) for f in fav_rem["favorites"]))
                 # Khôi phục lại mặc định
                 st_clr = self._post_json(
                     "/api/settings",
-                    {"defaultFolder": "", "defaultFolderLabel": "", "inspectorVisibleOnOpen": True},
+                    {
+                        "defaultFolder": "",
+                        "defaultFolderLabel": "",
+                        "inspectorVisibleOnOpen": True,
+                        "folderSidebarWidth": 232,
+                    },
                 )
                 self.assertIsNone(st_clr["settings"]["defaultFolder"])
                 self.assertTrue(st_clr["settings"]["inspectorVisibleOnOpen"])
+                self.assertEqual(st_clr["settings"]["folderSidebarWidth"], 232)
+
+            # Kiểm tra tạo thư mục mới (/api/fs/mkdir), tìm kiếm (/api/fs/search) và Copy/Cut/Paste (/api/fs/paste)
+            mk_res = self._post_json("/api/fs/mkdir", {"parentPath": browse_root, "name": "Ảnh Hóa Đơn"})
+            self.assertTrue(mk_res["ok"])
+            new_sub = mk_res["path"]
+            self.assertTrue(os.path.isdir(new_sub))
+
+            # Tìm kiếm không dấu tiếng Việt tìm được cả thư mục lẫn file ảnh
+            sr_folder = json.loads(
+                self._get(
+                    f"/api/fs/search?q={urllib.request.quote('hoa don')}&root={urllib.request.quote(browse_root)}"
+                ).decode("utf-8")
+            )
+            self.assertTrue(any(f["path"] == new_sub for f in sr_folder["folders"]))
+            sr_file = json.loads(
+                self._get(
+                    f"/api/fs/search?q=f2&root={urllib.request.quote(browse_root)}"
+                ).decode("utf-8")
+            )
+            self.assertTrue(any(f["name"] == "f2.jpg" for f in sr_file["files"]))
+
+            # Copy f1.png từ sub_album sang "Ảnh Hóa Đơn"
+            src_f1 = os.path.join(browse_sub, "f1.png")
+            cp_res = self._post_json(
+                "/api/fs/paste",
+                {"mode": "copy", "sourcePaths": [src_f1], "destDir": new_sub},
+            )
+            self.assertEqual(cp_res["pastedCount"], 1)
+            self.assertTrue(os.path.isfile(src_f1))
+            self.assertTrue(os.path.isfile(os.path.join(new_sub, "f1.png")))
+
+            # Copy trùng tên lần 2 -> tự tạo f1_copy.png không ghi đè
+            cp_res2 = self._post_json(
+                "/api/fs/paste",
+                {"mode": "copy", "sourcePaths": [src_f1], "destDir": new_sub},
+            )
+            self.assertEqual(cp_res2["pastedCount"], 1)
+            self.assertTrue(os.path.isfile(os.path.join(new_sub, "f1_copy.png")))
+
+            # Cut f2.jpg từ sub_album sang "Ảnh Hóa Đơn" -> mất ở nguồn, có ở đích
+            src_f2 = os.path.join(browse_sub, "f2.jpg")
+            cut_res = self._post_json(
+                "/api/fs/paste",
+                {"mode": "cut", "sourcePaths": [src_f2], "destDir": new_sub},
+            )
+            self.assertEqual(cut_res["pastedCount"], 1)
+            self.assertFalse(os.path.exists(src_f2))
+            self.assertTrue(os.path.isfile(os.path.join(new_sub, "f2.jpg")))
+
+            # Kiểm tra chuẩn bị file Chia sẻ (/api/prepare-share-files) + trường modifiedAt
+            br_share = self._post_json("/api/fs/browse", {"path": new_sub})
+            self.assertGreater(len(br_share["documents"]), 0)
+            self.assertIsNotNone(br_share["documents"][0]["modifiedAt"])
+            share_res = self._post_json(
+                "/api/prepare-share-files",
+                {"targetIds": [br_share["documents"][0]["id"]]},
+            )
+            self.assertEqual(share_res["count"], 1)
+            self.assertTrue(os.path.isfile(share_res["paths"][0]))
 
 
 class TestVisionAICrop(unittest.TestCase):

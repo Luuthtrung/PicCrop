@@ -13,7 +13,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-from PIL import Image, ImageOps
+from PIL import Image
 
 
 MAX_HISTORY = 12
@@ -182,6 +182,7 @@ class ImageDocument:
     external_id: Optional[str] = None
     hydrated: bool = True
     file_size: Optional[int] = None
+    modified_at: Optional[float] = None
 
     @classmethod
     def from_file(
@@ -204,6 +205,15 @@ class ImageDocument:
             ref = st.register_external(file_path, img=None)
         else:
             ref = st.put(stored_img)
+        fsize: Optional[int] = None
+        mtime: Optional[float] = None
+        if file_path:
+            try:
+                st_info = os.stat(file_path)
+                fsize = int(st_info.st_size)
+                mtime = float(st_info.st_mtime)
+            except OSError:
+                pass
         return cls(
             file_path=file_path,
             display_name=name,
@@ -216,25 +226,9 @@ class ImageDocument:
             source=source,
             external_id=external_id,
             hydrated=hydrated,
-            file_size=(os.path.getsize(file_path) if (file_path and os.path.isfile(file_path)) else None),
+            file_size=fsize,
+            modified_at=mtime,
         )
-
-    def hydrate_from_image(self, full_image: Image.Image) -> None:
-        """Thay thế bản xem trước nhẹ bằng ảnh gốc độ phân giải đầy đủ khi người dùng xem lớn/chỉnh sửa."""
-        stored = full_image.convert("RGBA") if full_image.mode == "RGBA" else full_image.convert("RGB")
-        old_refs = list(self._referenced_refs())
-        ref = self._store.put(stored)
-        self._orig_ref = ref
-        self._curr_ref = ref
-        self._orig_size = stored.size
-        self._curr_size = stored.size
-        self.undo_stack.clear()
-        self.redo_stack.clear()
-        self.hydrated = True
-        self.version += 1
-        for r in old_refs:
-            if r != ref:
-                self._store.release(r)
 
     @classmethod
     def from_disk_path_lazy(
@@ -242,20 +236,34 @@ class ImageDocument:
         file_path: str,
         display_name: Optional[str] = None,
         store: Optional[SessionImageStore] = None,
+        *,
+        read_header: bool = True,
+        file_size: Optional[int] = None,
+        modified_at: Optional[float] = None,
     ) -> "ImageDocument":
-        """Duyệt thư mục cực nhanh kiểu Finder: chỉ đọc header ảnh nhẹ, không giải mã pixel (0 MB RAM)."""
+        """Duyệt thư mục cực nhanh kiểu Finder: chỉ đọc header ảnh nhẹ khi cần, không giải mã pixel (0 MB RAM)."""
         st = store or get_session_store()
         w, h = 0, 0
-        try:
-            with Image.open(file_path) as im:
-                exif = im.getexif()
-                orient = exif.get(274, 1) if exif else 1
-                w, h = im.size
-                if orient in (5, 6, 7, 8):
-                    w, h = h, w
-        except Exception:
-            # Định dạng cần sips (.heic/.heif khi chưa có pillow-heif): giải mã lười khi hiển thị/sửa
-            w, h = 0, 0
+        if read_header:
+            try:
+                with Image.open(file_path) as im:
+                    exif = im.getexif()
+                    orient = exif.get(274, 1) if exif else 1
+                    w, h = im.size
+                    if orient in (5, 6, 7, 8):
+                        w, h = h, w
+            except Exception:
+                # Định dạng cần sips (.heic/.heif khi chưa có pillow-heif): giải mã lười khi hiển thị/sửa
+                w, h = 0, 0
+        if file_size is None or modified_at is None:
+            try:
+                st_info = os.stat(file_path)
+                if file_size is None:
+                    file_size = int(st_info.st_size)
+                if modified_at is None:
+                    modified_at = float(st_info.st_mtime)
+            except OSError:
+                pass
         ref = st.register_external(file_path, img=None)
         name = display_name or os.path.basename(file_path)
         return cls(
@@ -267,6 +275,8 @@ class ImageDocument:
             _curr_size=(w, h),
             _store=st,
             dirty=False,
+            file_size=file_size,
+            modified_at=modified_at,
         )
 
     @classmethod
@@ -516,6 +526,13 @@ class ImageDocument:
         if new_path:
             self.file_path = new_path
             self.display_name = os.path.basename(new_path)
+        if self.file_path:
+            try:
+                st_info = os.stat(self.file_path)
+                self.file_size = int(st_info.st_size)
+                self.modified_at = float(st_info.st_mtime)
+            except OSError:
+                pass
         self.dirty = False
 
     @property
@@ -524,13 +541,25 @@ class ImageDocument:
         return f"{w} × {h}"
 
     def current_file_size(self) -> Optional[int]:
-        if self.file_path and os.path.isfile(self.file_path):
-            try:
-                return int(os.path.getsize(self.file_path))
-            except OSError:
-                pass
         if self.file_size is not None and self.file_size >= 0:
             return int(self.file_size)
+        if self.file_path:
+            try:
+                self.file_size = int(os.path.getsize(self.file_path))
+                return self.file_size
+            except OSError:
+                pass
+        return None
+
+    def current_modified_ts(self) -> Optional[float]:
+        if self.modified_at is not None:
+            return float(self.modified_at)
+        if self.file_path:
+            try:
+                self.modified_at = float(os.path.getmtime(self.file_path))
+                return self.modified_at
+            except OSError:
+                pass
         return None
 
     def to_meta(self, index: int) -> dict:
@@ -542,6 +571,7 @@ class ImageDocument:
             "name": self.display_name,
             "filePath": self.file_path,
             "fileSize": self.current_file_size(),
+            "modifiedAt": self.current_modified_ts(),
             "width": cw,
             "height": ch,
             "origWidth": ow,

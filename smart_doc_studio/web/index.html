@@ -8,13 +8,6 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <!-- Nền kính mờ cho chế độ dự phòng ngoài macOS native -->
-  <div class="ambient-bg" aria-hidden="true">
-    <div class="orb orb-1"></div>
-    <div class="orb orb-2"></div>
-    <div class="orb orb-3"></div>
-  </div>
-
   <!-- Lớp kéo thả file ảnh -->
   <div id="dropOverlay" class="drop-overlay hidden">
     <div class="drop-card glass">
@@ -38,83 +31,185 @@
       <button type="button" class="win-menu-btn" data-menu="help" role="menuitem" aria-haspopup="true">Trợ giúp</button>
     </nav>
 
-    <!-- Thanh công cụ nổi phong cách macOS 27 -->
-    <header class="topbar">
-      <!-- Cụm giữa ứng dụng: Chuyển chế độ Chỉnh sửa ảnh / Ghép ảnh -->
-      <div class="center-cluster">
-        <div class="glass-capsule segmented-shell">
-          <div class="segmented" id="modeSegmented">
-            <div class="seg-thumb" id="segThumb"></div>
-            <button class="seg-btn active" data-mode="edit">Chỉnh sửa ảnh</button>
-            <button class="seg-btn" data-mode="pdf">Ghép ảnh</button>
+    <!-- Khung Split-View tràn viền kiểu Apple Photos macOS 27 -->
+    <div class="app-body">
+      <!-- Cột duyệt thư mục trái cao 100% từ đỉnh cửa sổ tới đáy -->
+      <aside id="folderSidebar" class="folder-sidebar">
+        <div class="sidebar-top-bar" id="sidebarTopBar">
+          <div class="sidebar-top-actions">
+            <button type="button" id="btnNewFolderSidebar" class="sidebar-circle-btn" title="Tạo thư mục mới… (⇧⌘N / Ctrl+Shift+N)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                <line x1="12" y1="11" x2="12" y2="17"/>
+                <line x1="9" y1="14" x2="15" y2="14"/>
+              </svg>
+            </button>
+            <button type="button" id="btnRefreshFolder" class="sidebar-circle-btn" title="Làm mới cây thư mục">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="23 4 23 10 17 10"/>
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+              </svg>
+            </button>
+            <button type="button" id="btnToggleFolderSidebar" class="sidebar-circle-btn sidebar-toggle-pill active" title="Ẩn/Hiện cột thư mục (⌘B / Ctrl+B)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="16" rx="3"/>
+                <line x1="9" y1="4" x2="9" y2="20"/>
+              </svg>
+            </button>
           </div>
         </div>
-      </div>
-
-      <!-- Cụm phải -->
-      <div class="glass-capsule topbar-right">
-        <button id="btnUndo" class="icon-btn" title="Hoàn tác (⌘Z / Ctrl+Z)" disabled>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="9 14 4 9 9 4"/>
-            <path d="M20 20v-7a4 4 0 0 0-4-4H4"/>
+        <div class="fs-search-wrap">
+          <svg class="fs-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7"/>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
           </svg>
-        </button>
-        <button id="btnRedo" class="icon-btn" title="Làm lại (⌘⇧Z / Ctrl+Y)" disabled>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="15 14 20 9 15 4"/>
-            <path d="M4 20v-7a4 4 0 0 1 4-4h12"/>
-          </svg>
-        </button>
-        <button id="btnCompare" class="pill-btn" title="So sánh với ảnh gốc" disabled>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/>
-            <circle cx="12" cy="12" r="3"/>
-          </svg>
-          <span>Ảnh gốc</span>
-        </button>
-        <span class="capsule-sep"></span>
-        <button id="btnSave" class="pill-btn" title="Lưu ghi đè lên file gốc (⌘S / Ctrl+S)" disabled>
-          <span>Save</span>
-        </button>
-        <button id="btnSaveAs" class="pill-btn" title="Lưu thành file mới (⌘⇧S / Ctrl+Shift+S)" disabled>
-          <span>Save As</span>
-        </button>
-        <span class="capsule-sep"></span>
-        <button id="btnTheme" class="icon-btn" title="Đổi giao diện Sáng / Tối">
-          <svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
-          </svg>
-        </button>
-        <button id="btnToggleFolderSidebar" class="icon-btn active" title="Ẩn/Hiện cây thư mục bên trái (Ctrl+B / ⌘B)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="4" width="18" height="16" rx="3"/>
-            <line x1="9" y1="4" x2="9" y2="20"/>
-          </svg>
-        </button>
-        <button id="btnToggleInspector" class="icon-btn active" title="Ẩn/Hiện thanh công cụ bên phải (nhấp chuột phải để cài đặt khi mở ứng dụng)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="4" width="18" height="16" rx="3"/>
-            <line x1="15" y1="4" x2="15" y2="20"/>
-          </svg>
-        </button>
-      </div>
-    </header>
-
-    <!-- Vùng làm việc chính: Cây thư mục Finder / Cột sắp xếp ghép ảnh bên trái + Trung tâm + Bảng công cụ phải -->
-    <main class="workspace">
-      <!-- Cây thư mục duyệt ảnh trực tiếp kiểu Finder (hiện ở chế độ Chỉnh sửa ảnh) -->
-      <aside id="folderSidebar" class="floating-panel folder-sidebar glass">
-        <div class="panel-header folder-sidebar-header">
-          <span class="panel-heading">DUYỆT THƯ MỤC</span>
-          <div class="folder-hdr-actions">
-            <button type="button" id="btnRefreshFolder" class="mini-icon-btn sm-hdr-btn" title="Làm mới thư mục đang xem">↻</button>
-            <button type="button" id="btnPickBrowseFolder" class="mini-icon-btn sm-hdr-btn" title="Chọn thư mục bất kỳ…">+</button>
-          </div>
+          <input id="fsSearchInput" type="text" class="fs-search-input" placeholder="Tìm thư mục, file…" autocomplete="off" spellcheck="false" />
+          <button type="button" id="btnClearFsSearch" class="fs-search-clear hidden" title="Xóa từ khóa tìm kiếm">✕</button>
         </div>
         <div id="folderTreeBody" class="folder-tree-scroll"></div>
       </aside>
+      <div id="folderSidebarResizer" class="folder-sidebar-resizer" title="Kéo để thay đổi độ rộng (nhấp đúp để đặt lại mặc định)"></div>
 
-      <!-- Cột sắp xếp thứ tự ảnh dạng lưới dọc 2 × n bên trái (chỉ hiện ở màn hình Ghép ảnh) -->
+      <!-- Cột nội dung chính bên phải nền trắng sạch -->
+      <div class="main-column">
+        <!-- Thanh trên cùng duy nhất cao 52px (ngang hàng đèn giao thông macOS) -->
+        <header class="topbar" id="appTopbar">
+          <!-- Thanh công cụ chế độ Lưới & Ghép ảnh -->
+          <div class="topbar-grid-bar" id="topbarGridBar">
+            <div class="topbar-left-slot">
+              <button type="button" id="btnShowFolderSidebar" class="single-circle-btn glass-capsule hidden" title="Hiện cột thư mục (⌘B / Ctrl+B)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="4" width="18" height="16" rx="3"/>
+                  <line x1="9" y1="4" x2="9" y2="20"/>
+                </svg>
+              </button>
+            </div>
+
+            <!-- Cụm giữa: Chuyển chế độ Chỉnh sửa ảnh / Ghép ảnh -->
+            <div class="center-cluster">
+              <div class="glass-capsule segmented-shell">
+                <div class="segmented" id="modeSegmented">
+                  <div class="seg-thumb" id="segThumb"></div>
+                  <button class="seg-btn active" data-mode="edit">Chỉnh sửa ảnh</button>
+                  <button class="seg-btn" data-mode="pdf">Ghép ảnh</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Cụm phải -->
+            <div class="glass-capsule topbar-right">
+              <button id="btnUndo" class="icon-btn" title="Hoàn tác (⌘Z / Ctrl+Z)" disabled>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="9 14 4 9 9 4"/>
+                  <path d="M20 20v-7a4 4 0 0 0-4-4H4"/>
+                </svg>
+              </button>
+              <button id="btnRedo" class="icon-btn" title="Làm lại (⌘⇧Z / Ctrl+Y)" disabled>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="15 14 20 9 15 4"/>
+                  <path d="M4 20v-7a4 4 0 0 1 4-4h12"/>
+                </svg>
+              </button>
+              <span class="capsule-sep"></span>
+              <button id="btnSave" class="pill-btn" title="Lưu ghi đè lên file gốc (⌘S / Ctrl+S)" disabled>
+                <span>Save</span>
+              </button>
+              <button id="btnSaveAs" class="pill-btn" title="Lưu thành file mới (⌘⇧S / Ctrl+Shift+S)" disabled>
+                <span>Save As</span>
+              </button>
+              <button id="btnShareTopbar" class="icon-btn" title="Chia sẻ ảnh đã chọn qua ứng dụng khác" disabled>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/>
+                  <polyline points="16 6 12 2 8 6"/>
+                  <line x1="12" y1="2" x2="12" y2="15"/>
+                </svg>
+              </button>
+              <span class="capsule-sep"></span>
+              <button id="btnTheme" class="icon-btn" title="Đổi giao diện Sáng / Tối">
+                <svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+                </svg>
+              </button>
+              <button id="btnToggleInspector" class="icon-btn active" title="Ẩn/Hiện thanh công cụ bên phải (nhấp chuột phải để cài đặt khi mở ứng dụng)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="4" width="18" height="16" rx="3"/>
+                  <line x1="15" y1="4" x2="15" y2="20"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Thanh trên cùng chế độ Xem ảnh đơn lẻ kiểu Apple Photos macOS 27 -->
+          <div id="singleTopOverlay" class="single-top-overlay hidden">
+            <div class="single-top-left-group">
+              <button type="button" id="btnSingleShowSidebar" class="single-circle-btn glass-capsule hidden" title="Hiện cột thư mục (⌘B / Ctrl+B)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="4" width="18" height="16" rx="3"/>
+                  <line x1="9" y1="4" x2="9" y2="20"/>
+                </svg>
+              </button>
+              <button id="btnSingleBack" class="single-circle-btn glass-capsule" title="Quay về lưới ảnh (Esc hoặc nhấp đúp ảnh)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="15 18 9 12 15 6"/>
+                </svg>
+              </button>
+
+              <div class="single-zoom-pill glass-capsule" title="Thu phóng ảnh (nhấp đúp thanh trượt để đặt 100%)">
+                <button id="btnSingleZoomOut" class="single-pill-icon" title="Thu nhỏ (-)">−</button>
+                <input id="rngSingleZoom" type="range" min="50" max="400" step="5" value="100" class="mac-slider single-zoom-slider" />
+                <button id="btnSingleZoomIn" class="single-pill-icon" title="Phóng to (+)">+</button>
+              </div>
+            </div>
+
+            <div class="single-top-center">
+              <div id="singleFolderTitle" class="single-date-title"></div>
+              <div id="singleSubMeta" class="single-counter-sub"></div>
+            </div>
+
+            <div class="single-top-right-group">
+              <div class="single-actions-pill glass-capsule">
+                <button id="btnSingleInfo" class="single-pill-icon" title="Thông tin ảnh">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="9"/>
+                    <line x1="12" y1="16" x2="12" y2="12"/>
+                    <circle cx="12" cy="8.5" r="0.6" fill="currentColor" stroke="none"/>
+                  </svg>
+                </button>
+                <button id="btnSingleShare" class="single-pill-icon" title="Chia sẻ ảnh qua ứng dụng khác">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/>
+                    <polyline points="16 6 12 2 8 6"/>
+                    <line x1="12" y1="2" x2="12" y2="15"/>
+                  </svg>
+                </button>
+                <button id="btnSingleAutoCrop" class="single-pill-icon" title="Crop ảnh tự động (⌘T / Ctrl+T)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M6 2v14a2 2 0 0 0 2 2h14"/>
+                    <path d="M18 22V8a2 2 0 0 0-2-2H2"/>
+                  </svg>
+                </button>
+                <button id="btnSingleRotate" class="single-pill-icon" title="Xoay phải 90° (R)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="4" y="9" width="11" height="11" rx="2"/>
+                    <path d="M15 4h3a2 2 0 0 1 2 2v3"/>
+                    <polyline points="17 2 15 4 17 6"/>
+                  </svg>
+                </button>
+                <button id="btnSingleAutoTune" class="single-pill-icon" title="Tối ưu ảnh tự động (T)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8 19 13M17.8 6.2 19 5M12.2 6.2 11 5"/>
+                    <line x1="3" y1="21" x2="14" y2="10"/>
+                  </svg>
+                </button>
+              </div>
+              <button id="btnSingleEditToggle" class="single-edit-pill glass-capsule" title="Bật/tắt bảng công cụ chỉnh sửa">Sửa</button>
+            </div>
+          </div>
+        </header>
+
+        <!-- Vùng làm việc chính bên phải -->
+        <main class="workspace">
+          <!-- Cột sắp xếp thứ tự ảnh dạng lưới dọc 2 × n bên trái (chỉ hiện ở màn hình Ghép ảnh) -->
       <aside id="pdfOrderWrap" class="floating-panel pdf-order-sidebar glass hidden">
         <div class="panel-header pdf-order-header">
           <div class="pdf-order-title-group">
@@ -136,18 +231,15 @@
             <h1>PicCrop</h1>
             <div class="empty-actions">
               <button id="btnEmptyOpen" class="accent-pill-btn lg">Chọn ảnh từ máy tính</button>
-              <div class="empty-cloud-row">
-                <button type="button" id="btnEmptyApplePhotos" class="pill-btn cloud-pill hidden">Apple Photos</button>
-              </div>
             </div>
           </div>
         </div>
 
-        <!-- Lưới xem toàn bộ ảnh (kiểu Finder + chọn ảnh Apple Photos) -->
+        <!-- Lưới xem toàn bộ ảnh kiểu Apple Photos -->
         <div id="gridWrap" class="grid-wrap hidden">
           <div id="folderBar" class="folder-bar hidden">
-            <div id="folderBreadcrumb" class="folder-breadcrumb"></div>
             <div class="folder-bar-right">
+              <button type="button" id="btnNewFolderBar" class="default-folder-btn new-folder-bar-btn" title="Tạo thư mục con mới trong thư mục này (⇧⌘N / Ctrl+Shift+N)">+ Thư mục</button>
               <button type="button" id="btnSetDefaultFolder" class="default-folder-btn" title="Đặt thư mục này làm thư mục mặc định mỗi khi mở ứng dụng">☆ Đặt mặc định</button>
               <span id="folderCountBadge" class="folder-count-badge">0 ảnh</span>
             </div>
@@ -158,39 +250,24 @@
           </div>
           <div id="gridMarquee" class="grid-marquee hidden"></div>
           <div id="photoGrid" class="photo-grid"></div>
-          <div id="gridLoadMoreWrap" class="library-more-wrap hidden">
-            <button type="button" id="btnGridLoadMore" class="pill-btn">Tải thêm ảnh…</button>
-          </div>
-          <div class="grid-footer-hint">
-            Bấm chọn ảnh (⌘+Bấm, Shift+Bấm hoặc kéo khung để chọn nhiều) • Nhấp đúp ảnh để xem lớn • Nhấp đúp khoảng trống để thêm ảnh
-            <span class="grid-hint-links">
-              <button type="button" id="lnkGridApplePhotos" class="hint-link-btn hidden">• Apple Photos</button>
-            </span>
-          </div>
         </div>
 
         <!-- Chế độ xem đơn kiểu Apple Photos / Xem trước trang PDF -->
         <div id="viewerWrap" class="viewer-wrap hidden">
-          <!-- Thanh nổi trên cùng kiểu Apple Photos (chỉ hiện ở chế độ xem đơn) -->
-          <div id="singleTopOverlay" class="single-top-overlay hidden">
-            <div class="single-top-left glass-capsule">
-              <button id="btnSingleBack" class="single-back-btn" title="Quay về lưới ảnh (Esc hoặc nhấp đúp ảnh)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="15 18 9 12 15 6"/>
-                </svg>
-                <span>Lưới ảnh</span>
-              </button>
-              <span class="capsule-sep"></span>
-              <span id="singleCounter" class="single-counter">1 / 1</span>
-            </div>
+          <!-- Popover thông tin chi tiết ảnh (nút ⓘ trên màn hình xem đơn) -->
+          <div id="singleInfoPopover" class="single-info-popover glass hidden"></div>
 
-            <div class="single-top-right glass-capsule" title="Thu phóng ảnh bằng nút hoặc thanh kéo">
-              <button id="btnSingleZoomOut" class="icon-btn sm-icon" title="Thu nhỏ (-)">−</button>
-              <input id="rngSingleZoom" type="range" min="50" max="400" step="5" value="100" class="mac-slider single-zoom-slider" />
-              <button id="btnSingleZoomIn" class="icon-btn sm-icon" title="Phóng to (+)">+</button>
-              <button id="btnSingleZoomReset" class="single-zoom-pct" title="Đặt lại vừa khung (⌘0)">100%</button>
-            </div>
-          </div>
+          <!-- Nút tròn góc dưới phải: Chỉnh 4 góc / Kính lúp -->
+          <button id="btnSingleQuadCrop" class="single-corner-fab glass-capsule hidden" title="Chỉnh 4 góc (Kính lúp)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 8V6a2 2 0 0 1 2-2h2"/>
+              <path d="M16 4h2a2 2 0 0 1 2 2v2"/>
+              <path d="M20 16v2a2 2 0 0 1-2 2h-2"/>
+              <path d="M8 20H6a2 2 0 0 1-2-2v-2"/>
+              <line x1="8" y1="10" x2="16" y2="10"/>
+              <line x1="8" y1="14" x2="13" y2="14"/>
+            </svg>
+          </button>
 
           <div id="compareBadge" class="floating-badge glass hidden">ĐANG XEM ẢNH GỐC</div>
 
@@ -215,11 +292,6 @@
 
           <div id="stageViewport" class="stage-viewport">
             <img id="stageImage" class="stage-image" alt="Xem trước" draggable="false" />
-          </div>
-
-          <!-- Dải ảnh thu nhỏ (Filmstrip Scrubber) dưới đáy kiểu Apple Photos -->
-          <div id="filmstripWrap" class="filmstrip-wrap glass hidden">
-            <div id="filmstripTrack" class="filmstrip-track"></div>
           </div>
         </div>
 
@@ -470,18 +542,20 @@
       </aside>
     </main>
 
-    <!-- Thanh trạng thái thông tin file ảnh ở dưới cùng ứng dụng -->
-    <footer id="statusBar" class="status-bar">
-      <div class="status-path-wrap" id="statusPathWrap">
-        <svg class="status-path-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="3" width="18" height="18" rx="3"/>
-          <circle cx="8.5" cy="8.5" r="1.5"/>
-          <path d="m21 15-5-5L5 21"/>
-        </svg>
-        <span id="statusPath" class="status-path">Chưa mở file ảnh nào</span>
+        <!-- Thanh trạng thái thông tin file ảnh ở dưới cùng ứng dụng -->
+        <footer id="statusBar" class="status-bar">
+          <div class="status-path-wrap" id="statusPathWrap">
+            <svg class="status-path-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="3"/>
+              <circle cx="8.5" cy="8.5" r="1.5"/>
+              <path d="m21 15-5-5L5 21"/>
+            </svg>
+            <span id="statusPath" class="status-path">Chưa mở file ảnh nào</span>
+          </div>
+          <span id="statusInfo" class="status-info"></span>
+        </footer>
       </div>
-      <span id="statusInfo" class="status-info"></span>
-    </footer>
+    </div>
   </div>
 
   <!-- Menu thả xuống của thanh menu Windows -->
@@ -525,6 +599,28 @@
         <button type="button" id="btnCancelRename" class="pill-btn">Hủy</button>
         <div class="modal-footer-right">
           <button type="button" id="btnConfirmRename" class="accent-pill-btn">Đổi tên</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hộp thoại tạo thư mục mới -->
+  <div id="newFolderModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-sheet glass compact-modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <h2>Tạo thư mục mới</h2>
+          <p id="newFolderSub" class="modal-sub">Tạo thư mục con trong thư mục đang mở</p>
+        </div>
+        <button id="btnCloseNewFolder" class="mini-icon-btn" title="Đóng">✕</button>
+      </div>
+      <div class="modal-body">
+        <input id="inpNewFolder" type="text" class="mac-input" placeholder="Nhập tên thư mục mới…" autocomplete="off" />
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btnCancelNewFolder" class="pill-btn">Hủy</button>
+        <div class="modal-footer-right">
+          <button type="button" id="btnConfirmNewFolder" class="accent-pill-btn">Tạo thư mục</button>
         </div>
       </div>
     </div>
@@ -605,35 +701,48 @@
     </div>
   </div>
 
-  <!-- Hộp thoại Thư viện Apple Photos (macOS PhotoKit native) -->
-  <div id="applePhotosModalBackdrop" class="modal-backdrop hidden">
-    <div class="modal-sheet glass library-modal" role="dialog" aria-modal="true">
+  <!-- Hộp thoại Chia sẻ ảnh (dành cho Windows / trình duyệt dự phòng) -->
+  <div id="winShareModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-sheet glass print-to-modal" role="dialog" aria-modal="true">
       <div class="modal-header">
         <div>
-          <h2>Apple Photos</h2>
-          <p id="applePhotosSub" class="modal-sub">Duyệt album, chọn ảnh chỉnh sửa (nhấp đúp để mở ngay), đánh dấu yêu thích hoặc xóa vào Đã xóa gần đây</p>
+          <h2>Chia sẻ ảnh</h2>
+          <p id="winShareSub" class="modal-sub">Gửi ảnh đã chọn sang Zalo, Mail, Telegram hoặc ứng dụng khác</p>
         </div>
-        <button id="btnCloseApplePhotos" class="mini-icon-btn" title="Đóng">✕</button>
+        <button id="btnCloseWinShare" class="mini-icon-btn" title="Đóng">✕</button>
       </div>
-      <div class="modal-body library-body">
-        <aside id="appleAlbumsList" class="library-albums"></aside>
-        <div class="library-grid-wrap">
-          <div id="applePhotosStatus" class="library-status hidden"></div>
-          <div id="applePhotosGrid" class="library-grid"></div>
-          <div id="applePhotosMoreWrap" class="library-more-wrap hidden">
-            <button type="button" id="btnApplePhotosMore" class="pill-btn">Tải thêm ảnh…</button>
-          </div>
+      <div class="modal-body">
+        <div class="print-options">
+          <button type="button" id="btnWinShareCopy" class="print-option-card">
+            <span class="print-option-icon print-icon-printer" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="9" y="9" width="13" height="13" rx="2"/>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+              </svg>
+            </span>
+            <span class="print-option-text">
+              <strong>Sao chép file để dán gửi ngay</strong>
+              <small>Dán trực tiếp (Ctrl+V) vào khung chat Zalo, Messenger, Telegram, Outlook…</small>
+            </span>
+            <span class="print-option-chevron" aria-hidden="true">›</span>
+          </button>
+
+          <button type="button" id="btnWinShareReveal" class="print-option-card">
+            <span class="print-option-icon print-icon-pdf" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+              </svg>
+            </span>
+            <span class="print-option-text">
+              <strong>Mở vị trí file ảnh</strong>
+              <small>Mở thư mục chứa ảnh trong Explorer / Finder để kéo thả gửi đi</small>
+            </span>
+            <span class="print-option-chevron" aria-hidden="true">›</span>
+          </button>
         </div>
       </div>
-      <div class="modal-footer library-footer">
-        <div class="library-footer-left">
-          <button type="button" id="btnAppleDeleteAssets" class="danger-pill-btn" disabled>Xóa vào Đã xóa gần đây</button>
-        </div>
-        <div class="modal-footer-right">
-          <button type="button" id="btnCancelApplePhotos" class="pill-btn">Đóng</button>
-          <button type="button" id="btnAppleAddSelected" class="pill-btn" disabled>Thêm vào danh sách</button>
-          <button type="button" id="btnAppleOpenSelected" class="accent-pill-btn" disabled>Mở ảnh đã chọn</button>
-        </div>
+      <div class="modal-footer">
+        <button type="button" id="btnCancelWinShare" class="pill-btn">Đóng</button>
       </div>
     </div>
   </div>

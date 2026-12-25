@@ -7,10 +7,7 @@
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
 
   /* Light Liquid Glass Palette */
-  --bg-base: #eef1f6;
-  --orb-1: rgba(147, 197, 253, 0.42);
-  --orb-2: rgba(196, 181, 253, 0.34);
-  --orb-3: rgba(167, 243, 208, 0.28);
+  --bg-base: #ffffff;
 
   --glass-bg: rgba(255, 255, 255, 0.68);
   --glass-bg-strong: rgba(255, 255, 255, 0.82);
@@ -49,10 +46,7 @@
 }
 
 html[data-theme="dark"] {
-  --bg-base: #111319;
-  --orb-1: rgba(37, 99, 235, 0.25);
-  --orb-2: rgba(124, 58, 237, 0.20);
-  --orb-3: rgba(16, 185, 129, 0.14);
+  --bg-base: #101115;
 
   --glass-bg: rgba(34, 38, 48, 0.66);
   --glass-bg-strong: rgba(42, 46, 58, 0.80);
@@ -111,86 +105,8 @@ html.native-macos body {
   background: transparent !important;
 }
 
-html.native-macos .ambient-bg {
-  display: none !important;
-}
-
-html.native-macos .app-shell {
-  padding: 10px 14px 14px;
-  gap: 10px;
-}
-
-html.native-macos .topbar {
-  padding-left: 74px;
-  min-height: 40px;
-}
-
-html.native-macos .stage {
-  background: rgba(242, 244, 248, 0.56);
-  border: 1px solid var(--glass-outer-stroke);
-}
-
-html.native-macos[data-theme="dark"] .stage {
-  background: rgba(18, 20, 26, 0.52);
-}
-
-html.native-macos .floating-panel.glass {
-  background: rgba(255, 255, 255, 0.54);
-}
-
-html.native-macos[data-theme="dark"] .floating-panel.glass {
-  background: rgba(34, 38, 48, 0.52);
-}
-
-html.native-macos .glass-capsule {
-  background: rgba(255, 255, 255, 0.62);
-}
-
-html.native-macos[data-theme="dark"] .glass-capsule {
-  background: rgba(38, 42, 52, 0.60);
-}
-
 .hidden {
   display: none !important;
-}
-
-/* Ambient macOS 27 Liquid Glass Wallpaper Mesh */
-.ambient-bg {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.orb {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(85px);
-}
-
-.orb-1 {
-  width: 560px;
-  height: 560px;
-  top: -180px;
-  left: -120px;
-  background: var(--orb-1);
-}
-
-.orb-2 {
-  width: 520px;
-  height: 520px;
-  top: -100px;
-  right: -120px;
-  background: var(--orb-2);
-}
-
-.orb-3 {
-  width: 500px;
-  height: 500px;
-  bottom: -180px;
-  left: 35%;
-  background: var(--orb-3);
 }
 
 /* Liquid Glass Surfaces */
@@ -688,87 +604,6 @@ html.native-macos[data-theme="dark"] .glass-capsule {
   gap: 5px;
 }
 
-.queue-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 8px;
-  border-radius: 14px;
-  cursor: pointer;
-  border: 1px solid transparent;
-  transition: all 0.18s var(--ease-spring);
-}
-
-.queue-item:hover {
-  background: var(--control-bg);
-}
-
-.queue-item.selected {
-  background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
-}
-
-.queue-thumb {
-  width: 44px;
-  height: 44px;
-  border-radius: 10px;
-  object-fit: cover;
-  background: var(--control-bg);
-  border: 1px solid var(--divider);
-  flex-shrink: 0;
-}
-
-.queue-info {
-  min-width: 0;
-  flex: 1;
-}
-
-.queue-name {
-  font-size: 12.5px;
-  font-weight: 400;
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.queue-item.selected .queue-name {
-  color: var(--accent);
-}
-
-.queue-sub {
-  font-size: 11px;
-  color: var(--text-secondary);
-  margin-top: 2px;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.crop-chip {
-  font-size: 9.5px;
-  font-weight: 400;
-  padding: 1px 5px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.sidebar-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 10px;
-  border-top: 1px solid var(--divider);
-  flex-shrink: 0;
-}
-
-.btn-group-mini {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
 .mini-icon-btn {
   width: 28px;
   height: 28px;
@@ -885,75 +720,94 @@ html.native-macos[data-theme="dark"] .glass-capsule {
 }
 
 .photo-grid {
-  --grid-tile: 185px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  align-items: stretch;
-}
-
-/* Giữ hàng cuối không bị kéo giãn méo khi chỉ còn 1–2 ảnh */
-.photo-grid::after {
-  content: "";
-  flex-grow: 999999;
-  min-width: 0;
+  --grid-tile: 196px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--grid-tile), 1fr));
+  column-gap: 26px;
+  row-gap: 22px;
+  align-items: center;
+  justify-items: center;
+  padding: 6px 4px 12px;
 }
 
 .photo-card {
   --ar: 1;
   position: relative;
-  display: block;
-  flex-grow: var(--ar);
-  flex-basis: calc(var(--grid-tile) * var(--ar));
-  max-width: 100%;
-  border-radius: 5px;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 0;
   background: transparent;
   border: none;
   box-shadow: none;
   cursor: pointer;
-  overflow: hidden;
-  transition: box-shadow 0.18s var(--ease-spring), transform 0.22s var(--ease-spring), opacity 0.18s ease;
+  content-visibility: auto;
+  contain-intrinsic-size: 200px 200px;
+  transition: opacity 0.18s ease;
 }
 
-.photo-card:hover {
-  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.16);
-}
-
-/* Viền xanh chọn ảnh đặc trưng Apple Photos giữ đúng tỷ lệ gốc */
-.photo-card.selected {
-  box-shadow: 0 0 0 3px var(--accent), 0 6px 18px rgba(0, 122, 255, 0.24);
-  z-index: 2;
-}
-
-.photo-card.selected::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 5px;
-  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.88);
-  pointer-events: none;
-}
-
-.photo-card.drag-over {
+.photo-card.drag-over .photo-thumb-box {
   outline: 2px dashed var(--accent);
-  outline-offset: -2px;
+  outline-offset: 2px;
 }
 
 .photo-thumb-box {
   position: relative;
   width: 100%;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
   aspect-ratio: var(--ar);
-  max-height: calc(var(--grid-tile) * 1.65);
-  border-radius: 5px;
+  border-radius: 7px;
   overflow: hidden;
-  background: rgba(15, 23, 42, 0.05);
+  background: transparent;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 1px 4px rgba(0, 0, 0, 0.05);
   display: block;
   padding: 0;
+  transition: transform 0.22s var(--ease-spring), box-shadow 0.18s var(--ease-spring);
+}
+
+.photo-card.is-portrait .photo-thumb-box {
+  height: 100%;
+  width: auto;
+}
+
+.photo-card.is-landscape .photo-thumb-box {
+  width: 100%;
+  height: auto;
 }
 
 html[data-theme="dark"] .photo-thumb-box {
-  background: rgba(255, 255, 255, 0.06);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 2px 8px rgba(0, 0, 0, 0.32);
+}
+
+.photo-card:hover .photo-thumb-box {
+  transform: scale(1.018);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.11), 0 6px 18px rgba(15, 23, 42, 0.13);
+}
+
+html[data-theme="dark"] .photo-card:hover .photo-thumb-box {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.20), 0 6px 18px rgba(0, 0, 0, 0.48);
+}
+
+/* Viền xanh chọn ảnh ôm sát đúng khung hình dọc / ngang giống Apple Photos */
+.photo-card.selected {
+  z-index: 2;
+}
+
+.photo-card.selected .photo-thumb-box {
+  box-shadow: 0 0 0 3px var(--accent), 0 6px 18px rgba(0, 122, 255, 0.24);
+}
+
+.photo-card.selected .photo-thumb-box::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.85);
+  pointer-events: none;
 }
 
 .photo-thumb-img {
@@ -965,11 +819,6 @@ html[data-theme="dark"] .photo-thumb-box {
   display: block;
   border-radius: 0;
   box-shadow: none;
-  transition: transform 0.28s var(--ease-spring);
-}
-
-.photo-card:hover .photo-thumb-img {
-  transform: scale(1.018);
 }
 
 .photo-dirty-dot {
@@ -982,13 +831,6 @@ html[data-theme="dark"] .photo-thumb-box {
   background: var(--accent);
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9);
   pointer-events: none;
-}
-
-.grid-footer-hint {
-  text-align: center;
-  margin-top: 22px;
-  font-size: 11.5px;
-  color: var(--text-tertiary);
 }
 
 .multi-select-banner {
@@ -1281,13 +1123,19 @@ html[data-theme="dark"] .ctx-menu {
 }
 
 .viewer-wrap.apple-photos-single {
-  padding: 58px 64px 96px;
-  background: rgba(255, 255, 255, 0.38);
+  padding: 58px 28px 20px;
+  background: #ffffff;
   border: 1px solid var(--divider);
+  box-shadow: var(--shadow-panel);
 }
 
 .viewer-wrap.apple-photos-single.no-filmstrip {
-  padding: 58px 64px 28px;
+  padding: 58px 28px 20px;
+}
+
+.viewer-wrap.apple-photos-single .stage-image {
+  border-radius: 2px;
+  box-shadow: 0 4px 24px rgba(15, 23, 42, 0.08);
 }
 
 .viewer-wrap.pdf-preview-mode {
@@ -1821,93 +1669,239 @@ html[data-theme="dark"] .pdf-order-thumb-box {
 }
 
 html[data-theme="dark"] .viewer-wrap.apple-photos-single {
-  background: rgba(12, 14, 19, 0.72);
+  background: #0f1116;
 }
 
 .single-top-overlay {
   position: absolute;
   top: 12px;
-  left: 14px;
-  right: 14px;
+  left: 16px;
+  right: 16px;
   z-index: 9;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
+  gap: 12px;
   pointer-events: none;
 }
 
-.single-top-left,
-.single-top-right {
-  pointer-events: auto;
-  height: 36px;
-  padding: 0 6px;
-  gap: 4px;
-}
-
-.single-back-btn {
+.single-top-left-group {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  height: 28px;
-  padding: 0 10px 0 6px;
+  gap: 10px;
+  justify-self: start;
+  pointer-events: auto;
+}
+
+.single-top-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-width: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+.single-date-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 340px;
+}
+
+.single-counter-sub {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-tertiary);
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.single-top-right-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  justify-self: end;
+  pointer-events: auto;
+}
+
+.single-circle-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 999px;
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.16s var(--ease-spring);
+}
+
+.single-circle-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+.single-circle-btn:hover {
+  background: var(--control-hover);
+}
+
+.single-circle-btn:active {
+  transform: scale(0.94);
+}
+
+.single-zoom-pill {
+  height: 36px;
+  padding: 0 8px;
+  gap: 4px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.single-actions-pill {
+  height: 36px;
+  padding: 0 6px;
+  gap: 2px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.single-pill-icon {
+  width: 30px;
+  height: 30px;
   border: none;
   border-radius: 999px;
   background: transparent;
   color: var(--text-primary);
   font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 400;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: background 0.14s ease, color 0.14s ease, transform 0.14s ease;
 }
 
-.single-back-btn svg {
-  width: 15px;
-  height: 15px;
+.single-pill-icon svg {
+  width: 16px;
+  height: 16px;
 }
 
-.single-back-btn:hover {
+.single-pill-icon:hover {
   background: var(--control-hover);
 }
 
-.single-counter {
-  padding: 0 8px 0 4px;
-  font-size: 12px;
+.single-pill-icon.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.single-edit-pill {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 999px;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 13px;
   font-weight: 400;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.single-edit-pill:hover {
+  background: var(--control-hover);
+}
+
+.single-edit-pill.active {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.single-zoom-slider {
+  width: 82px;
+  margin: 0 2px;
+}
+
+.single-info-popover {
+  position: absolute;
+  top: 56px;
+  right: 78px;
+  z-index: 15;
+  width: 268px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  font-size: 12px;
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.single-info-popover.hidden {
+  display: none;
+}
+
+.single-info-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  line-height: 1.4;
+}
+
+.single-info-key {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.single-info-val {
+  color: var(--text-primary);
+  text-align: right;
+  word-break: break-word;
+}
+
+.single-corner-fab {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  z-index: 9;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 999px;
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.16s var(--ease-spring);
+}
+
+.single-corner-fab svg {
+  width: 16px;
+  height: 16px;
+}
+
+.single-corner-fab:hover {
+  background: var(--control-hover);
+  transform: scale(1.06);
+}
+
+.single-corner-fab.hidden {
+  display: none;
 }
 
 .icon-btn.sm-icon {
   width: 26px;
   height: 26px;
   font-size: 14px;
-}
-
-.single-zoom-slider {
-  width: 92px;
-  margin: 0 3px;
-}
-
-.single-zoom-pct {
-  height: 26px;
-  min-width: 44px;
-  padding: 0 7px;
-  border: none;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: inherit;
-  font-size: 11.5px;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-
-.single-zoom-pct:hover {
-  background: var(--control-hover);
-  color: var(--text-primary);
 }
 
 /* Mũi tên chuyển ảnh trái/phải nổi nhẹ trên mép như Apple Photos */
@@ -1954,77 +1948,6 @@ html[data-theme="dark"] .viewer-wrap.apple-photos-single {
 
 .stage-nav-arrow:active {
   transform: translateY(-50%) scale(0.96);
-}
-
-/* Dải ảnh thu nhỏ (Filmstrip Scrubber) dưới đáy kiểu Apple Photos */
-.filmstrip-wrap {
-  position: absolute;
-  bottom: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 9;
-  max-width: calc(100% - 28px);
-  padding: 6px 10px;
-  border-radius: 16px;
-  display: flex;
-  align-items: center;
-}
-
-.filmstrip-track {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  padding: 2px 4px;
-  scroll-behavior: smooth;
-}
-
-.filmstrip-track::-webkit-scrollbar {
-  display: none;
-}
-
-.filmstrip-item {
-  position: relative;
-  flex-shrink: 0;
-  width: 34px;
-  height: 46px;
-  padding: 0;
-  border: 1.5px solid transparent;
-  border-radius: 6px;
-  overflow: hidden;
-  background: var(--control-bg);
-  cursor: pointer;
-  opacity: 0.72;
-  transition:
-    width 0.22s var(--ease-spring),
-    height 0.22s var(--ease-spring),
-    margin 0.22s var(--ease-spring),
-    opacity 0.18s ease,
-    border-color 0.18s ease,
-    box-shadow 0.18s ease;
-}
-
-.filmstrip-item:hover {
-  opacity: 0.96;
-}
-
-.filmstrip-item.active {
-  width: 48px;
-  height: 52px;
-  margin: 0 7px;
-  opacity: 1;
-  border-color: var(--accent);
-  box-shadow: 0 4px 14px rgba(0, 122, 255, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.65);
-}
-
-.filmstrip-item img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-  pointer-events: none;
 }
 
 .stage-viewport {
@@ -2874,75 +2797,6 @@ html[data-theme="dark"] .viewer-wrap.apple-photos-single {
   border: 1px solid var(--divider);
 }
 
-.provider-btn {
-  height: 30px;
-  border: none;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 400;
-  cursor: pointer;
-  transition: all 0.16s ease;
-}
-
-.provider-btn.active {
-  background: var(--control-active-bg);
-  color: var(--text-primary);
-  font-weight: 400;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.10);
-}
-
-.chip-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.model-chip {
-  height: 24px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid var(--divider);
-  background: var(--control-bg);
-  color: var(--text-secondary);
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 400;
-  cursor: pointer;
-}
-
-.model-chip:hover {
-  background: var(--accent-soft);
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
-}
-
-.ai-test-result {
-  padding: 10px 12px;
-  border-radius: 12px;
-  font-size: 12px;
-  line-height: 1.45;
-  font-weight: 400;
-}
-
-.ai-test-result.ok {
-  background: rgba(48, 209, 88, 0.14);
-  color: #167936;
-  border: 1px solid rgba(48, 209, 88, 0.35);
-}
-
-html[data-theme="dark"] .ai-test-result.ok {
-  color: #6ee792;
-}
-
-.ai-test-result.err {
-  background: var(--danger-soft);
-  color: var(--danger);
-  border: 1px solid rgba(255, 59, 48, 0.30);
-}
-
 .modal-footer {
   display: flex;
   align-items: center;
@@ -2956,7 +2810,6 @@ html[data-theme="dark"] .ai-test-result.ok {
   align-items: center;
   gap: 8px;
 }
-
 
 /* Tinh chỉnh độ thanh mảnh đồng bộ cho toàn bộ ứng dụng & thanh menu */
 body,
@@ -2985,244 +2838,13 @@ select,
   letter-spacing: -0.02em;
 }
 
-.empty-cloud-row {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.cloud-pill {
-  height: 30px;
-  padding: 0 13px;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.cloud-pill:hover {
-  color: var(--text-primary);
-}
-
-.grid-hint-links {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: 6px;
-}
-
-.hint-link-btn {
-  border: none;
-  background: transparent;
-  color: var(--accent);
-  font-family: inherit;
-  font-size: 11.5px;
-  font-weight: 400;
-  cursor: pointer;
-  padding: 0;
-}
-
-.hint-link-btn:hover {
-  text-decoration: underline;
-}
-
-.hint-link-btn.hidden,
-.cloud-pill.hidden {
-  display: none;
-}
-
-/* Hộp thoại Apple Photos (macOS PhotoKit) */
-.library-modal {
-  max-width: 820px;
-  width: min(92vw, 820px);
-}
-
-.library-body {
-  display: flex;
-  gap: 12px;
-  height: min(62vh, 470px);
-  min-height: 320px;
-  padding-top: 8px;
-}
-
-.library-albums {
-  width: 190px;
-  flex-shrink: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding-right: 6px;
-  border-right: 1px solid var(--divider);
-}
-
-.album-btn {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  padding: 7px 10px;
-  border: none;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--text-primary);
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 400;
-  text-align: left;
-  cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-
-.album-btn:hover {
-  background: var(--control-hover);
-}
-
-.album-btn.active {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 500;
-}
-
-.album-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.album-cnt {
-  font-size: 11px;
-  color: var(--text-tertiary);
-  flex-shrink: 0;
-}
-
-.library-grid-wrap {
-  flex: 1;
-  min-width: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 2px 4px 6px;
-}
-
-.library-status {
-  padding: 28px 16px;
-  text-align: center;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--text-secondary);
-}
-
-.library-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.ap-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  border-radius: 10px;
-  padding: 4px;
-  border: 2px solid transparent;
-  background: var(--control-bg);
-  cursor: pointer;
-  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
-}
-
-.ap-card:hover {
-  background: var(--control-hover);
-  transform: translateY(-1px);
-}
-
-.ap-card.selected {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent-soft) 50%, var(--glass-bg-strong));
-  box-shadow: 0 0 0 2px var(--accent-soft);
-}
-
-.ap-thumb-wrap {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 1 / 1;
-  border-radius: 7px;
-  overflow: hidden;
-  background: rgba(15, 23, 42, 0.06);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.ap-thumb-wrap img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.ap-fav-btn {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 22px;
-  height: 22px;
-  border: none;
-  border-radius: 999px;
-  background: rgba(21, 23, 28, 0.55);
-  color: rgba(255, 255, 255, 0.85);
-  font-size: 12px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.14s ease, transform 0.14s ease, background 0.14s ease;
-}
-
-.ap-card:hover .ap-fav-btn,
-.ap-fav-btn.fav {
-  opacity: 1;
-}
-
-.ap-fav-btn.fav {
-  color: #ff453a;
-  background: rgba(255, 255, 255, 0.9);
-}
-
-.ap-name {
-  margin-top: 4px;
-  font-size: 10.5px;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-align: center;
-}
-
-.library-more-wrap {
-  display: flex;
-  justify-content: center;
-  padding: 6px 0;
-}
-
-.library-footer {
-  justify-content: space-between;
-}
-
-.library-footer-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 /* ==========================================================================
    Cây thư mục duyệt ảnh trực tiếp kiểu macOS Finder (Left Folder Sidebar)
    ========================================================================== */
 .folder-sidebar {
-  width: 232px;
+  width: var(--folder-sidebar-w, 232px);
+  min-width: 170px;
+  max-width: 480px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -3232,6 +2854,72 @@ select,
 .folder-sidebar.hidden,
 .folder-sidebar.collapsed {
   display: none;
+}
+
+.folder-sidebar-resizer {
+  width: 8px;
+  margin: 0 -4px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  position: relative;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.folder-sidebar-resizer::after {
+  content: "";
+  width: 2px;
+  height: 36px;
+  border-radius: 999px;
+  background: transparent;
+  transition: background 0.16s ease, height 0.16s ease;
+}
+
+.folder-sidebar-resizer:hover::after,
+.folder-sidebar-resizer.dragging::after {
+  background: color-mix(in srgb, var(--accent) 72%, transparent);
+  height: 58px;
+}
+
+.folder-sidebar-resizer.hidden {
+  display: none;
+}
+
+body.resizing-sidebar {
+  cursor: col-resize !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+.ft-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 4px;
+}
+
+.ft-section-add-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  margin-top: 6px;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.ft-section-add-btn:hover {
+  background: var(--control-hover);
+  color: var(--accent);
 }
 
 .folder-sidebar-header {
@@ -3342,14 +3030,6 @@ select,
   opacity: 0.85;
 }
 
-.ft-row.cloud-item .ft-icon {
-  color: #34a853;
-}
-
-.ft-row.apple-item .ft-icon {
-  color: #ff375f;
-}
-
 .ft-label {
   flex: 1;
   min-width: 0;
@@ -3364,65 +3044,19 @@ select,
   gap: 1px;
 }
 
-/* Thanh đường dẫn Finder Breadcrumb trên đầu lưới ảnh */
+/* Thanh tác vụ nhỏ gọn phía trên lưới ảnh (không hiển thị đường dẫn) */
 .folder-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 10px;
-  padding: 0 2px 10px;
-  margin-bottom: 10px;
+  padding: 0 2px 8px;
+  margin-bottom: 8px;
   border-bottom: 1px solid var(--divider);
 }
 
 .folder-bar.hidden {
   display: none;
-}
-
-.folder-breadcrumb {
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-  scrollbar-width: none;
-}
-
-.folder-breadcrumb::-webkit-scrollbar {
-  display: none;
-}
-
-.bc-btn {
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 400;
-  padding: 3px 6px;
-  border-radius: 6px;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-
-.bc-btn:hover {
-  background: var(--control-hover);
-  color: var(--text-primary);
-}
-
-.bc-btn.current {
-  color: var(--text-primary);
-  font-weight: 500;
-}
-
-.bc-sep {
-  color: var(--text-tertiary);
-  font-size: 11px;
-  opacity: 0.7;
-  user-select: none;
 }
 
 .folder-bar-right {
@@ -3472,6 +3106,139 @@ select,
   margin-left: 2px;
 }
 
+/* Thanh tìm kiếm thư mục & file kiểu Finder ở đầu sidebar */
+.fs-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 6px 8px 4px;
+  flex-shrink: 0;
+}
+
+.fs-search-icon {
+  position: absolute;
+  left: 9px;
+  width: 13px;
+  height: 13px;
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+
+.fs-search-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 26px 0 28px;
+  border-radius: 8px;
+  border: 1px solid var(--divider);
+  background: var(--control-bg);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 400;
+  outline: none;
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.fs-search-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.fs-search-input:focus {
+  border-color: var(--accent);
+  background: var(--glass-strong);
+  box-shadow: 0 0 0 2.5px var(--accent-soft);
+}
+
+.fs-search-clear {
+  position: absolute;
+  right: 5px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.fs-search-clear:hover {
+  background: var(--control-hover);
+  color: var(--text-primary);
+}
+
+.fs-search-clear.hidden {
+  display: none;
+}
+
+.ft-search-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.ft-search-row:hover {
+  background: var(--control-hover);
+}
+
+.ft-search-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.ft-search-name {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ft-search-meta {
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ft-search-empty {
+  padding: 18px 10px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  line-height: 1.5;
+}
+
+/* Hiệu ứng ảnh đang bị Cắt (Cut) kiểu Finder & ẩn ảnh không khớp tìm kiếm */
+.photo-card.is-cut {
+  opacity: 0.45;
+}
+
+.photo-card.is-cut .photo-thumb-box {
+  outline: 1.5px dashed var(--accent);
+  outline-offset: -2px;
+}
+
+.photo-card.search-hidden {
+  display: none;
+}
+
+.new-folder-bar-btn.hidden {
+  display: none;
+}
+
 .folder-empty-notice {
   display: flex;
   flex-direction: column;
@@ -3505,4 +3272,414 @@ select,
 .layout-card strong,
 .print-option-text strong {
   font-weight: 500;
+}
+
+/* ==========================================================================
+   Apple Photos macOS 27 Full-Height Split-View Theme (Exact Mockup Fidelity)
+   ========================================================================== */
+
+:root {
+  --bg-base: #ffffff;
+  --sidebar-bg: #f2f2f5;
+  --inspector-bg: #f5f5f7;
+  --canvas-bg: #ffffff;
+  --split-border: rgba(0, 0, 0, 0.08);
+  --pill-bg: rgba(255, 255, 255, 0.94);
+  --pill-border: rgba(0, 0, 0, 0.085);
+  --pill-shadow: 0 1px 4px rgba(0, 0, 0, 0.06), 0 0.5px 1px rgba(0, 0, 0, 0.04);
+  --sidebar-active-bg: rgba(0, 0, 0, 0.075);
+  --sidebar-hover-bg: rgba(0, 0, 0, 0.045);
+}
+
+html[data-theme="dark"] {
+  --bg-base: #101115;
+  --sidebar-bg: #1c1d22;
+  --inspector-bg: #1b1c21;
+  --canvas-bg: #101115;
+  --split-border: rgba(255, 255, 255, 0.09);
+  --pill-bg: rgba(44, 46, 54, 0.88);
+  --pill-border: rgba(255, 255, 255, 0.12);
+  --pill-shadow: 0 2px 8px rgba(0, 0, 0, 0.34);
+  --sidebar-active-bg: rgba(255, 255, 255, 0.11);
+  --sidebar-hover-bg: rgba(255, 255, 255, 0.06);
+}
+
+.app-shell,
+html.native-macos .app-shell {
+  padding: 0 !important;
+  gap: 0 !important;
+  background: var(--canvas-bg);
+}
+
+.win-menubar {
+  margin: 0 !important;
+  background: var(--sidebar-bg);
+  border-bottom: 1px solid var(--split-border);
+}
+
+/* Split-View full height: Sidebar trái + Cột chính phải */
+.app-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  background: var(--canvas-bg);
+}
+
+/* CỘT THƯ MỤC BÊN TRÁI (cao 100% từ đỉnh cửa sổ tới đáy, nền #f2f2f5 giống mẫu) */
+.folder-sidebar,
+html.native-macos .folder-sidebar {
+  width: var(--folder-sidebar-w, 232px);
+  min-width: 170px;
+  max-width: 480px;
+  height: 100%;
+  border-radius: 0 !important;
+  border: none !important;
+  border-right: 1px solid var(--split-border) !important;
+  box-shadow: none !important;
+  background: var(--sidebar-bg) !important;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+html.native-macos .folder-sidebar {
+  background: rgba(242, 242, 245, 0.84) !important;
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+}
+
+html.native-macos[data-theme="dark"] .folder-sidebar {
+  background: rgba(28, 29, 34, 0.84) !important;
+}
+
+.sidebar-top-bar {
+  height: 52px;
+  padding: 0 12px 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+html.native-macos .sidebar-top-bar {
+  padding-left: 76px;
+}
+
+.sidebar-top-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sidebar-circle-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.sidebar-circle-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.sidebar-circle-btn:hover {
+  background: var(--sidebar-hover-bg);
+  color: var(--text-primary);
+}
+
+/* Nút [|] tròn trắng kính lỏng ở góc trên phải sidebar giống hệt ảnh mẫu */
+.sidebar-circle-btn.sidebar-toggle-pill {
+  width: 30px;
+  height: 30px;
+  background: var(--pill-bg);
+  border-color: var(--pill-border);
+  box-shadow: var(--pill-shadow);
+  color: var(--text-primary);
+}
+
+.sidebar-circle-btn.sidebar-toggle-pill:hover {
+  background: #ffffff;
+}
+
+html[data-theme="dark"] .sidebar-circle-btn.sidebar-toggle-pill:hover {
+  background: rgba(62, 65, 76, 0.94);
+}
+
+/* Thanh tìm kiếm gọn trong sidebar */
+.folder-sidebar .fs-search-wrap {
+  margin: 2px 10px 6px;
+}
+
+.folder-sidebar .fs-search-input {
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.045);
+  border: 1px solid transparent;
+  font-size: 12px;
+}
+
+html[data-theme="dark"] .folder-sidebar .fs-search-input {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.folder-sidebar .fs-search-input:focus {
+  background: var(--pill-bg);
+  border-color: var(--accent);
+}
+
+/* Tiêu đề nhóm sentence-case mảnh dịu giống ảnh mẫu (Pinned, Albums, Sharing, Utilities) */
+.folder-sidebar .ft-section-title {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #8e8e93;
+  padding: 12px 10px 4px;
+}
+
+.folder-sidebar .ft-section-header .ft-section-title {
+  padding-top: 8px;
+}
+
+.folder-sidebar .folder-tree-scroll {
+  padding: 0 8px 12px;
+}
+
+.folder-sidebar .ft-row {
+  height: 30px;
+  border-radius: 8px;
+  padding-right: 8px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-primary);
+  gap: 7px;
+  transition: background 0.12s ease;
+}
+
+.folder-sidebar .ft-row:hover {
+  background: var(--sidebar-hover-bg);
+}
+
+.folder-sidebar .ft-row.active {
+  background: var(--sidebar-active-bg);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.folder-sidebar .ft-icon {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+  opacity: 0.95;
+}
+
+.folder-sidebar .ft-row.active .ft-icon {
+  color: var(--accent);
+}
+
+/* CỘT CHÍNH BÊN PHẢI (nền trắng tinh #ffffff) */
+.main-column {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas-bg);
+  overflow: hidden;
+}
+
+/* Thanh trên cùng duy nhất 52px ngang hàng với 3 nút đèn giao thông */
+.topbar,
+html.native-macos .topbar {
+  height: 52px;
+  min-height: 52px;
+  padding: 0 14px !important;
+  display: flex;
+  align-items: center;
+  background: var(--canvas-bg);
+  flex-shrink: 0;
+  position: relative;
+  z-index: 20;
+}
+
+html.native-macos .main-column.sidebar-hidden .topbar {
+  padding-left: 78px !important;
+}
+
+.topbar-grid-bar {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 10px;
+}
+
+.topbar-grid-bar.hidden {
+  display: none;
+}
+
+.topbar-left-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  justify-self: start;
+}
+
+.topbar .center-cluster {
+  position: static;
+  transform: none;
+  justify-self: center;
+}
+
+.topbar .topbar-right {
+  justify-self: end;
+}
+
+/* Viên thuốc & nút tròn trắng sắc nét đúng chất ảnh mẫu Apple Photos macOS 27 */
+.glass-capsule,
+html.native-macos .glass-capsule {
+  background: var(--pill-bg) !important;
+  border: 1px solid var(--pill-border) !important;
+  box-shadow: var(--pill-shadow) !important;
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+}
+
+/* Thanh trên cùng ở chế độ Xem ảnh đơn lẻ nằm ngay trong .topbar duy nhất */
+.topbar .single-top-overlay {
+  position: static;
+  width: 100%;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  pointer-events: auto;
+}
+
+.topbar .single-top-overlay.hidden {
+  display: none;
+}
+
+.single-circle-btn {
+  width: 32px;
+  height: 32px;
+}
+
+.single-zoom-pill,
+.single-actions-pill,
+.single-edit-pill {
+  height: 32px;
+}
+
+.single-pill-icon {
+  width: 28px;
+  height: 28px;
+}
+
+.single-edit-pill {
+  padding: 0 14px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.single-date-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.single-counter-sub {
+  font-size: 11px;
+  font-weight: 400;
+  color: #8e8e93;
+}
+
+/* Vùng làm việc trung tâm phẳng sạch, không khung bo góc lớn thừa */
+.workspace {
+  flex: 1;
+  min-height: 0;
+  gap: 0 !important;
+  background: var(--canvas-bg);
+}
+
+.stage,
+html.native-macos .stage {
+  border-radius: 0 !important;
+  border: none !important;
+  background: var(--canvas-bg) !important;
+  box-shadow: none !important;
+}
+
+.grid-wrap {
+  padding: 4px 16px 20px;
+}
+
+.viewer-wrap,
+.viewer-wrap.apple-photos-single,
+.viewer-wrap.apple-photos-single.no-filmstrip {
+  padding: 2px 18px 14px !important;
+  border-radius: 0 !important;
+  border: none !important;
+  background: var(--canvas-bg) !important;
+  box-shadow: none !important;
+}
+
+.viewer-wrap.apple-photos-single .stage-image {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.single-info-popover {
+  top: 8px;
+  right: 68px;
+}
+
+/* Bảng công cụ bên phải & cột sắp xếp ghép ảnh đồng bộ phẳng gọn */
+.floating-panel.inspector,
+html.native-macos .floating-panel.inspector {
+  border-radius: 0 !important;
+  border: none !important;
+  border-left: 1px solid var(--split-border) !important;
+  box-shadow: none !important;
+  background: var(--inspector-bg) !important;
+}
+
+.floating-panel.pdf-order-sidebar,
+html.native-macos .floating-panel.pdf-order-sidebar {
+  border-radius: 0 !important;
+  border: none !important;
+  border-right: 1px solid var(--split-border) !important;
+  box-shadow: none !important;
+  background: var(--sidebar-bg) !important;
+}
+
+/* Thanh trạng thái dưới cùng phẳng mảnh sát đáy */
+.status-bar {
+  height: 24px;
+  padding: 0 14px;
+  border-radius: 0 !important;
+  border: none !important;
+  border-top: 1px solid var(--split-border) !important;
+  background: var(--canvas-bg) !important;
+  box-shadow: none !important;
+}
+
+/* Nút tròn góc dưới phải nhẹ nhàng đúng kiểu ảnh mẫu */
+.single-corner-fab {
+  right: 16px;
+  bottom: 14px;
+  width: 32px;
+  height: 32px;
 }

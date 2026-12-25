@@ -53,10 +53,6 @@ MAC_INFO_PLIST_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
     <string>13.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
-    <key>NSPhotoLibraryUsageDescription</key>
-    <string>PicCrop cần quyền truy cập Apple Photos để duyệt, mở chỉnh sửa, lưu ảnh và quản lý thư viện ảnh của bạn.</string>
-    <key>NSPhotoLibraryAddUsageDescription</key>
-    <string>PicCrop cần quyền lưu ảnh đã chỉnh sửa vào thư viện Apple Photos của bạn.</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
@@ -150,8 +146,6 @@ def ensure_native_macos_host() -> Optional[str]:
                 "CoreServices",
                 "-framework",
                 "PDFKit",
-                "-framework",
-                "Photos",
                 "-framework",
                 "WebKit",
                 SWIFT_SOURCE,
@@ -285,61 +279,85 @@ def main(argv: Optional[list[str]] = None) -> None:
             min_size=(980, 640),
         )
 
-        def _on_pywebview_closing() -> bool:
+        quit_confirmed = {"done": False}
+
+        def _prompt_save_before_quit(dirty_count: int) -> Optional[bool]:
+            """Hỏi lưu trước khi thoát: True=Lưu & Thoát, False=Thoát không lưu, None=Hủy."""
+            title = "Lưu thay đổi trước khi thoát?"
+            msg = (
+                f"Có {dirty_count} ảnh đã chỉnh sửa nhưng chưa lưu.\n\n"
+                "• Chọn Yes: Lưu tất cả thay đổi rồi thoát\n"
+                "• Chọn No: Thoát không lưu\n"
+                "• Chọn Cancel: Ở lại ứng dụng"
+            )
+            if sys.platform == "win32":
+                import ctypes
+
+                # MB_YESNOCANCEL (0x3) | MB_ICONWARNING (0x30) | MB_SETFOREGROUND (0x10000) | MB_TOPMOST (0x40000)
+                res = ctypes.windll.user32.MessageBoxW(0, msg, title, 0x00050033)
+                if res == 6:  # IDYES
+                    return True
+                if res == 7:  # IDNO
+                    return False
+                return None
+
             import tkinter as tk
             from tkinter import messagebox
-
-            with state.lock:
-                dirty_docs = [d for d in state.documents if d.dirty]
-                quality = state.save_quality
 
             root = tk.Tk()
             root.withdraw()
             root.attributes("-topmost", True)
             try:
-                if dirty_docs:
-                    choice = messagebox.askyesnocancel(
-                        "Lưu thay đổi trước khi thoát?",
-                        f"Có {len(dirty_docs)} ảnh đã chỉnh sửa nhưng chưa lưu.\n\n"
-                        "• Chọn Yes: Lưu tất cả thay đổi rồi thoát\n"
-                        "• Chọn No: Thoát không lưu\n"
-                        "• Chọn Cancel: Ở lại ứng dụng",
-                        parent=root,
-                    )
-                    if choice is None:
-                        return False
-                    if choice is True:
-                        need_folder = any(not d.file_path for d in dirty_docs)
-                        folder = native_choose_folder_dialog("Chọn thư mục lưu các ảnh chưa có file gốc") if need_folder else None
-                        if need_folder and not folder:
-                            return False
-                        for idx, d in enumerate(dirty_docs):
-                            with state.lock:
-                                img_copy = d.current.copy()
-                                target = d.file_path
-                                name = d.display_name
-                            if not target:
-                                stem, ext = os.path.splitext(name)
-                                if ext.lower() not in SUPPORTED_IMAGE_EXTENSIONS:
-                                    ext = ".png"
-                                target = os.path.join(folder or os.path.expanduser("~"), f"{stem}_{idx + 1:02d}{ext}")
-                            saved = save_image(img_copy, target, quality=quality)
-                            with state.lock:
-                                d.mark_saved(saved)
-                    return True
-
-                return bool(
-                    messagebox.askyesno(
-                        "Xác nhận thoát PicCrop",
-                        "Bạn có chắc chắn muốn thoát ứng dụng không?",
-                        parent=root,
-                    )
-                )
+                return messagebox.askyesnocancel(title, msg, parent=root)
             finally:
                 root.destroy()
 
+        def _on_pywebview_closing() -> bool:
+            if quit_confirmed["done"]:
+                return True
+            with state.lock:
+                dirty_docs = [d for d in state.documents if d.dirty]
+                quality = state.save_quality
+
+            # Không có ảnh cần lưu -> thoát ngay lập tức, không hỏi
+            if not dirty_docs:
+                quit_confirmed["done"] = True
+                return True
+
+            choice = _prompt_save_before_quit(len(dirty_docs))
+            if choice is None:
+                return False
+            if choice is True:
+                need_folder = any(not d.file_path for d in dirty_docs)
+                folder = (
+                    native_choose_folder_dialog("Chọn thư mục lưu các ảnh chưa có file gốc")
+                    if need_folder
+                    else None
+                )
+                if need_folder and not folder:
+                    return False
+                for idx, d in enumerate(dirty_docs):
+                    with state.lock:
+                        img_copy = d.current.copy()
+                        target = d.file_path
+                        name = d.display_name
+                    if not target:
+                        stem, ext = os.path.splitext(name)
+                        if ext.lower() not in SUPPORTED_IMAGE_EXTENSIONS:
+                            ext = ".png"
+                        target = os.path.join(folder or os.path.expanduser("~"), f"{stem}_{idx + 1:02d}{ext}")
+                    saved = save_image(img_copy, target, quality=quality)
+                    with state.lock:
+                        d.mark_saved(saved)
+            quit_confirmed["done"] = True
+            return True
+
+        def _request_quit_pywebview() -> None:
+            if _on_pywebview_closing():
+                win.destroy()
+
         win.events.closing += _on_pywebview_closing
-        state.on_request_quit = win.destroy
+        state.on_request_quit = _request_quit_pywebview
         webview.start()
         server.shutdown()
         server.server_close()

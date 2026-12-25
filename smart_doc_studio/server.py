@@ -16,10 +16,10 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.parse
 import uuid
-from collections import OrderedDict
-from http import HTTPStatus
+from collections import OrderedDict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -51,7 +51,6 @@ from .processor import (
     apply_document_mode,
     auto_crop_borders,
     auto_crop_document,
-    auto_crop_smart,
     auto_deskew,
     auto_orient_document,
     auto_tune,
@@ -247,6 +246,23 @@ class StudioState:
         self.default_folder: Optional[str] = str(saved_cfg.get("defaultFolder") or "").strip() or None
         self.default_folder_label: str = str(saved_cfg.get("defaultFolderLabel") or "").strip()
         self.inspector_visible_on_open: bool = bool(saved_cfg.get("inspectorVisibleOnOpen", True))
+        try:
+            raw_sw = int(saved_cfg.get("folderSidebarWidth") or 232)
+        except (TypeError, ValueError):
+            raw_sw = 232
+        self.folder_sidebar_width: int = int(np.clip(raw_sw, 170, 480))
+        raw_favs = saved_cfg.get("customFavorites")
+        self.custom_favorites: List[Dict[str, str]] = []
+        if isinstance(raw_favs, list):
+            for entry in raw_favs:
+                if isinstance(entry, dict) and entry.get("path"):
+                    p = os.path.abspath(os.path.expanduser(str(entry["path"])))
+                    n = str(entry.get("name") or os.path.basename(p) or p).strip()
+                    self.custom_favorites.append({"path": p, "name": n})
+        raw_hidden = saved_cfg.get("hiddenDefaultFavorites")
+        self.hidden_default_favorites: List[str] = (
+            [str(x) for x in raw_hidden if x] if isinstance(raw_hidden, list) else []
+        )
         self.auto_crop_on_open: bool = False
         self.crop_tolerance: int = 24
         self.save_quality: int = 100
@@ -256,8 +272,9 @@ class StudioState:
         self.client_connected: bool = False
         # Bộ nhớ đệm ảnh thu nhỏ giới hạn (tối đa 48 ảnh × ~18 KB ≈ < 1 MB RAM)
         self._thumb_cache: "OrderedDict[Tuple[str, str, int, int], bytes]" = OrderedDict()
-        # Công việc in tạm thời (tự dọn file tạm khi có lệnh in mới hoặc thoát app)
+        # Công việc in & thư mục chia sẻ tạm thời (tự dọn khi thoát app)
         self._print_jobs: Dict[str, Dict[str, Any]] = {}
+        self._share_temp_dirs: List[str] = []
         self.on_request_quit = None
         atexit.register(self.cleanup_print_jobs)
 
@@ -265,6 +282,8 @@ class StudioState:
         with self.lock:
             jobs = list(self._print_jobs.values())
             self._print_jobs.clear()
+            share_dirs = list(self._share_temp_dirs)
+            self._share_temp_dirs.clear()
         for job in jobs:
             p = job.get("pdfPath")
             if p and os.path.isfile(p):
@@ -272,6 +291,9 @@ class StudioState:
                     os.remove(p)
                 except OSError:
                     pass
+        for td in share_dirs:
+            if td and os.path.isdir(td):
+                shutil.rmtree(td, ignore_errors=True)
 
     def clear_thumb_cache(self, doc_id: Optional[str] = None) -> None:
         with self.lock:
@@ -290,20 +312,6 @@ class StudioState:
     def current_doc(self) -> Optional[ImageDocument]:
         if 0 <= self.selected_index < len(self.documents):
             return self.documents[self.selected_index]
-        return None
-
-    def _windows_icloud_dir(self) -> Optional[str]:
-        if sys.platform != "win32":
-            return None
-        home = os.path.expanduser("~")
-        for rel in (
-            os.path.join("Pictures", "iCloud Photos", "Photos"),
-            os.path.join("Pictures", "iCloud Photos", "Downloads"),
-            os.path.join("Pictures", "iCloud Photos"),
-        ):
-            cand = os.path.join(home, rel)
-            if os.path.isdir(cand):
-                return cand
         return None
 
     def set_default_folder(self, folder_path: Optional[str], label: str = "") -> None:
@@ -325,6 +333,92 @@ class StudioState:
             cfg["inspectorVisibleOnOpen"] = self.inspector_visible_on_open
             _save_app_settings(cfg)
 
+    def set_folder_sidebar_width(self, width: int) -> None:
+        with self.lock:
+            self.folder_sidebar_width = int(np.clip(int(width), 170, 480))
+            cfg = _load_app_settings()
+            cfg["folderSidebarWidth"] = self.folder_sidebar_width
+            _save_app_settings(cfg)
+
+    def _save_favorites_config(self) -> None:
+        cfg = _load_app_settings()
+        cfg["customFavorites"] = list(self.custom_favorites)
+        cfg["hiddenDefaultFavorites"] = list(self.hidden_default_favorites)
+        _save_app_settings(cfg)
+
+    def add_favorite_folder(self, folder_path: str, name: str = "") -> Tuple[bool, str]:
+        abs_p = os.path.abspath(os.path.expanduser(folder_path))
+        if not os.path.isdir(abs_p):
+            return False, f"Thư mục không tồn tại: {abs_p}"
+        real_key = os.path.normcase(os.path.realpath(abs_p))
+        label = (name or "").strip() or os.path.basename(abs_p) or abs_p
+        with self.lock:
+            # Nếu trước đó nằm trong danh sách ẩn mặc định -> bỏ ẩn để hiện lại
+            self.hidden_default_favorites = [
+                h for h in self.hidden_default_favorites
+                if os.path.normcase(os.path.realpath(h)) != real_key and os.path.normcase(h) != os.path.normcase(abs_p)
+            ]
+            # Kiểm tra xem đã có trong danh sách yêu thích hiện tại chưa
+            cur_favs = self.get_favorites_list()
+            if any(os.path.normcase(os.path.realpath(f["path"])) == real_key for f in cur_favs):
+                self._save_favorites_config()
+                return True, f"'{label}' đã có trong mục Yêu thích."
+            self.custom_favorites.append({"path": abs_p, "name": label})
+            self._save_favorites_config()
+        return True, f"Đã thêm '{label}' vào mục Yêu thích."
+
+    def remove_favorite_folder(self, folder_path: str) -> Tuple[bool, str]:
+        abs_p = os.path.abspath(os.path.expanduser(folder_path))
+        real_key = os.path.normcase(os.path.realpath(abs_p))
+        label = os.path.basename(abs_p) or abs_p
+        with self.lock:
+            before = len(self.custom_favorites)
+            self.custom_favorites = [
+                f for f in self.custom_favorites
+                if os.path.normcase(os.path.realpath(f["path"])) != real_key
+                and os.path.normcase(f["path"]) != os.path.normcase(abs_p)
+            ]
+            if len(self.custom_favorites) == before:
+                # Là mục yêu thích mặc định -> thêm vào danh sách ẩn
+                if all(os.path.normcase(h) != os.path.normcase(abs_p) for h in self.hidden_default_favorites):
+                    self.hidden_default_favorites.append(abs_p)
+            self._save_favorites_config()
+        return True, f"Đã gỡ '{label}' khỏi mục Yêu thích."
+
+    def get_favorites_list(self, default_favorites: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+        if default_favorites is None:
+            default_favorites = _fs_roots(self.current_folder).get("favorites", [])
+        with self.lock:
+            hidden_keys = {
+                os.path.normcase(os.path.realpath(h)) for h in self.hidden_default_favorites
+            } | {os.path.normcase(h) for h in self.hidden_default_favorites}
+            out: List[Dict[str, Any]] = []
+            seen: set[str] = set()
+            for fav in default_favorites:
+                p = fav["path"]
+                rk = os.path.normcase(os.path.realpath(p))
+                if rk in hidden_keys or os.path.normcase(p) in hidden_keys or rk in seen:
+                    continue
+                seen.add(rk)
+                out.append({**fav, "isFavorite": True})
+            for cf in self.custom_favorites:
+                p = cf["path"]
+                if not os.path.isdir(p):
+                    continue
+                rk = os.path.normcase(os.path.realpath(p))
+                if rk in seen:
+                    continue
+                seen.add(rk)
+                out.append({
+                    "name": cf.get("name") or os.path.basename(p) or p,
+                    "path": p,
+                    "icon": "folder",
+                    "hasChildren": True,
+                    "isFavorite": True,
+                    "isCustomFavorite": True,
+                })
+            return out
+
     def serialize(self, message: str = "") -> Dict[str, Any]:
         with self.lock:
             return {
@@ -343,10 +437,9 @@ class StudioState:
                     "defaultFolder": self.default_folder,
                     "defaultFolderLabel": self.default_folder_label,
                     "inspectorVisibleOnOpen": self.inspector_visible_on_open,
+                    "folderSidebarWidth": self.folder_sidebar_width,
                 },
                 "aiCrop": self.ai_config.to_public_dict(),
-                "hasWindowsICloudPhotos": self._windows_icloud_dir() is not None,
-                "windowsICloudPhotosDir": self._windows_icloud_dir(),
                 "pageSizes": list(PAGE_SIZES_MM.keys()),
                 "message": message,
             }
@@ -490,59 +583,13 @@ class StudioState:
 
         return loaded, cropped_cnt, errors
 
-    def add_external_images(
-        self,
-        items: List[Tuple[str, Image.Image, Optional[str]]],
-        *,
-        source: str,
-        replace: bool = False,
-    ) -> Tuple[int, int, List[str]]:
-        """Nạp danh sách ảnh từ Apple Photos (không trỏ file gốc trên ổ đĩa cục bộ)."""
-        loaded = 0
-        cropped_cnt = 0
-        errors: List[str] = []
-        ingested: List[Tuple[ImageDocument, bool]] = []
-
-        for name, img, ext_id in items:
-            try:
-                doc, did_crop, _ = self._ingest_image(
-                    img,
-                    file_path=None,
-                    display_name=name,
-                    source=source,
-                    external_id=ext_id,
-                )
-                ingested.append((doc, did_crop))
-            except Exception as exc:
-                errors.append(f"{name}: {exc}")
-
-        with self.lock:
-            if replace:
-                for old in self.documents:
-                    old.dispose()
-                self.documents.clear()
-                self._thumb_cache.clear()
-                self.selected_index = -1
-            first_new = len(self.documents)
-            for doc, did_crop in ingested:
-                self.documents.append(doc)
-                loaded += 1
-                if did_crop:
-                    cropped_cnt += 1
-            if loaded > 0 and (replace or self.selected_index < 0):
-                self.selected_index = first_new
-
-        if replace:
-            gc.collect()
-        return loaded, cropped_cnt, errors
-
     def browse_folder(self, folder_path: str) -> Tuple[int, List[str]]:
         """Duyệt nhanh toàn bộ ảnh trong 1 thư mục kiểu Finder (chỉ đọc header, 0 MB pixel RAM)."""
         abs_dir = os.path.abspath(os.path.expanduser(folder_path))
         if not os.path.isdir(abs_dir):
             raise FileNotFoundError(f"Thư mục không tồn tại: {abs_dir}")
 
-        image_entries: List[Tuple[str, str]] = []
+        image_entries: List[Tuple[str, str, Optional[int], Optional[float]]] = []
         errors: List[str] = []
         try:
             with os.scandir(abs_dir) as it:
@@ -557,15 +604,34 @@ class StudioState:
                         continue
                     ext = os.path.splitext(name)[1].lower()
                     if ext in SUPPORTED_IMAGE_EXTENSIONS:
-                        image_entries.append((name.lower(), entry.path))
+                        fsize: Optional[int] = None
+                        mtime: Optional[float] = None
+                        try:
+                            st_info = entry.stat()
+                            fsize = int(st_info.st_size)
+                            mtime = float(st_info.st_mtime)
+                        except OSError:
+                            pass
+                        image_entries.append((name.lower(), entry.path, fsize, mtime))
         except PermissionError:
             raise PermissionError(f"Không có quyền truy cập thư mục: {abs_dir}")
 
         image_entries.sort(key=lambda item: item[0])
+        # Trên ổ mạng / Google Drive / OneDrive hoặc thư mục lớn: chỉ đọc header cho 36 ảnh đầu tiên
+        # để mở thư mục tức thì (<50ms); ảnh còn lại tự nhận tỷ lệ từ img.onload khi cuộn tới
+        is_remote = _is_remote_or_cloud_path(abs_dir)
+        header_limit = 24 if is_remote else (len(image_entries) if len(image_entries) <= 64 else 36)
         new_docs: List[ImageDocument] = []
-        for _, fpath in image_entries:
+        for idx, (_, fpath, fsize, mtime) in enumerate(image_entries):
             try:
-                new_docs.append(ImageDocument.from_disk_path_lazy(fpath))
+                new_docs.append(
+                    ImageDocument.from_disk_path_lazy(
+                        fpath,
+                        read_header=(idx < header_limit),
+                        file_size=fsize,
+                        modified_at=mtime,
+                    )
+                )
             except Exception as exc:
                 errors.append(f"{os.path.basename(fpath)}: {exc}")
 
@@ -735,6 +801,78 @@ def move_to_trash(file_path: str) -> None:
 
 
 _MAC_PACKAGE_SUFFIXES = (".app", ".photoslibrary", ".bundle", ".framework", ".pkg", ".rtfd", ".xcodeproj", ".xcworkspace")
+_MAC_HIDDEN_VOLUMES = {"recovery", "preboot", "vm", "update", "xarts", "iscpreboot", "hardware"}
+_MAC_NETWORK_FSTYPES = {"smbfs", "afpfs", "nfs", "webdav", "cifs", "ftp", "sshfs", "osxfuse", "macfuse", "fuse-t"}
+
+
+def _is_stale_cloud_backup_name(name: str) -> bool:
+    """Bỏ qua thư mục sao lưu cũ của macOS CloudStorage có hậu tố ngày giờ như '(09-10-2026 10:32)'."""
+    import re
+    return bool(re.search(r"\(\d{2}-\d{2}-\d{4}\s+\d{2}[:.]\d{2}\)\s*$", name))
+
+
+def _is_remote_or_cloud_path(path_str: str) -> bool:
+    """Xác định đường dẫn thuộc CloudStorage / iCloud / ổ đĩa mạng để duyệt lười (không quét sâu gây chậm)."""
+    if not path_str:
+        return False
+    norm = path_str.replace("\\", "/").lower()
+    if norm.startswith("//"):
+        return True
+    if "/library/cloudstorage" in norm or "/library/mobile documents" in norm:
+        return True
+    if sys.platform == "darwin" and norm.startswith("/volumes/"):
+        return True
+    if sys.platform == "win32" and len(path_str) >= 2 and path_str[1] == ":":
+        try:
+            # DRIVE_REMOTE == 4
+            if ctypes.windll.kernel32.GetDriveTypeW(path_str[:2] + "\\") == 4:
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def _mac_mount_info() -> Dict[str, Tuple[str, bool]]:
+    """Đọc bảng mount macOS (<5ms) -> {mount_point: (fstype, is_nobrowse)}."""
+    info: Dict[str, Tuple[str, bool]] = {}
+    if sys.platform != "darwin":
+        return info
+    try:
+        out = subprocess.check_output(["mount"], text=True, timeout=2, stderr=subprocess.DEVNULL)
+        for line in out.splitlines():
+            # Format: <dev> on <mount_point> (<fstype>, <opt1>, ...)
+            if " on " not in line or " (" not in line:
+                continue
+            rest = line.split(" on ", 1)[1]
+            mp, opts_part = rest.rsplit(" (", 1)
+            opts = [o.strip().lower() for o in opts_part.rstrip(")").split(",")]
+            fstype = opts[0] if opts else ""
+            nobrowse = "nobrowse" in opts
+            info[os.path.abspath(mp)] = (fstype, nobrowse)
+    except Exception:
+        pass
+    return info
+
+
+def _win_volume_label(drive_root: str) -> str:
+    """Đọc tên nhãn ổ đĩa trên Windows (VD: 'Google Drive', 'Data') bằng GetVolumeInformationW."""
+    if sys.platform != "win32":
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(261)
+        ok = ctypes.windll.kernel32.GetVolumeInformationW(
+            ctypes.c_wchar_p(drive_root),
+            buf,
+            261,
+            None,
+            None,
+            None,
+            None,
+            0,
+        )
+        return buf.value.strip() if ok else ""
+    except Exception:
+        return ""
 
 
 def _dir_has_visible_subdirs(dir_path: str) -> bool:
@@ -747,7 +885,7 @@ def _dir_has_visible_subdirs(dir_path: str) -> bool:
                 if sys.platform == "darwin" and name.lower().endswith(_MAC_PACKAGE_SUFFIXES):
                     continue
                 try:
-                    if entry.is_dir(follow_symlinks=False):
+                    if entry.is_dir(follow_symlinks=True):
                         return True
                 except OSError:
                     continue
@@ -756,20 +894,112 @@ def _dir_has_visible_subdirs(dir_path: str) -> bool:
     return False
 
 
+def _detect_cloud_drives(home: str) -> List[Dict[str, Any]]:
+    """Tự động phát hiện Google Drive, OneDrive, iCloud Drive, Dropbox đang gắn trên macOS & Windows."""
+    clouds: List[Dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def add_cloud(name: str, path_str: str, icon: str) -> None:
+        if not path_str or not os.path.isdir(path_str):
+            return
+        abs_p = os.path.abspath(path_str)
+        real_key = os.path.normcase(os.path.realpath(abs_p))
+        if real_key in seen:
+            return
+        seen.add(real_key)
+        clouds.append({
+            "name": name,
+            "path": abs_p,
+            "icon": icon,
+            "hasChildren": True,
+        })
+
+    if sys.platform == "darwin":
+        # 1. iCloud Drive
+        icloud_docs = os.path.join(home, "Library", "Mobile Documents", "com~apple~CloudDocs")
+        add_cloud("iCloud Drive", icloud_docs, "icloud")
+
+        # 2. macOS File Provider CloudStorage (Google Drive, OneDrive, Dropbox, Box…)
+        cs_root = os.path.join(home, "Library", "CloudStorage")
+        if os.path.isdir(cs_root):
+            try:
+                for entry in sorted(os.scandir(cs_root), key=lambda e: e.name.lower()):
+                    raw_name = entry.name
+                    if raw_name.startswith(".") or _is_stale_cloud_backup_name(raw_name):
+                        continue
+                    try:
+                        if not entry.is_dir(follow_symlinks=True):
+                            continue
+                    except OSError:
+                        continue
+                    low = raw_name.lower()
+                    if low.startswith("googledrive"):
+                        acct = raw_name.split("-", 1)[1].strip() if "-" in raw_name else ""
+                        label = f"Google Drive ({acct})" if acct else "Google Drive"
+                        add_cloud(label, entry.path, "gdrive")
+                    elif low.startswith("onedrive"):
+                        acct = raw_name.split("-", 1)[1].strip() if "-" in raw_name else ""
+                        label = "OneDrive" if (not acct or acct.lower() == "personal") else f"OneDrive ({acct})"
+                        add_cloud(label, entry.path, "onedrive")
+                    elif low.startswith("dropbox"):
+                        add_cloud("Dropbox", entry.path, "dropbox")
+                    elif low.startswith("iclouddrive"):
+                        # Đã thêm iCloud Drive chuẩn ở trên
+                        continue
+                    else:
+                        pretty = raw_name.replace("-", " ").strip()
+                        add_cloud(pretty, entry.path, "cloud")
+            except OSError:
+                pass
+
+        # 3. Các thư mục cloud truyền thống đặt trực tiếp trong Home (nếu có)
+        add_cloud("Google Drive", os.path.join(home, "Google Drive"), "gdrive")
+        add_cloud("OneDrive", os.path.join(home, "OneDrive"), "onedrive")
+        add_cloud("Dropbox", os.path.join(home, "Dropbox"), "dropbox")
+
+    elif sys.platform == "win32":
+        # 1. OneDrive (Personal & Business) qua biến môi trường chuẩn của Windows
+        for env_key in ("OneDriveConsumer", "OneDriveCommercial", "OneDrive"):
+            p = os.environ.get(env_key, "").strip()
+            if p and os.path.isdir(p):
+                add_cloud(os.path.basename(p) or p, p, "onedrive")
+
+        # 2. Google Drive for Desktop (thường gắn thành ổ đĩa G:\ hoặc thư mục My Drive)
+        import string
+
+        for ch in string.ascii_uppercase:
+            drv = f"{ch}:\\"
+            if not os.path.isdir(drv):
+                continue
+            vlabel = _win_volume_label(drv)
+            if "google drive" in vlabel.lower():
+                add_cloud(f"Google Drive ({ch}:)", drv, "gdrive")
+        add_cloud("Google Drive", os.path.join(home, "Google Drive"), "gdrive")
+        add_cloud("iCloud Drive", os.path.join(home, "iCloudDrive"), "icloud")
+        add_cloud("Dropbox", os.path.join(home, "Dropbox"), "dropbox")
+
+    else:
+        add_cloud("Google Drive", os.path.join(home, "Google Drive"), "gdrive")
+        add_cloud("OneDrive", os.path.join(home, "OneDrive"), "onedrive")
+        add_cloud("Dropbox", os.path.join(home, "Dropbox"), "dropbox")
+
+    return clouds
+
+
 def _fs_roots(current_folder: Optional[str]) -> Dict[str, Any]:
     home = os.path.expanduser("~")
     fav_specs = [
-        ("Pictures", "Hình ảnh", "pictures"),
-        ("Desktop", "Màn hình nền", "desktop"),
-        ("Downloads", "Tải về", "downloads"),
-        ("Documents", "Tài liệu", "documents"),
+        ("Pictures", "pictures"),
+        ("Desktop", "desktop"),
+        ("Downloads", "downloads"),
+        ("Documents", "documents"),
     ]
     favorites: List[Dict[str, Any]] = []
-    for sub, label, icon in fav_specs:
+    for sub, icon in fav_specs:
         full = os.path.join(home, sub)
         if os.path.isdir(full):
             favorites.append({
-                "name": label,
+                "name": os.path.basename(full),
                 "path": os.path.abspath(full),
                 "icon": icon,
                 "hasChildren": True,
@@ -781,25 +1011,55 @@ def _fs_roots(current_folder: Optional[str]) -> Dict[str, Any]:
         "hasChildren": True,
     })
 
+    cloud_drives = _detect_cloud_drives(home)
+    cloud_paths_norm = {os.path.normcase(c["path"]) for c in cloud_drives}
+
     volumes: List[Dict[str, Any]] = []
+    network_drives: List[Dict[str, Any]] = []
+
     if sys.platform == "darwin":
+        mount_info = _mac_mount_info()
         vol_root = "/Volumes"
         if os.path.isdir(vol_root):
             try:
                 for entry in sorted(os.scandir(vol_root), key=lambda e: e.name.lower()):
                     if entry.name.startswith("."):
                         continue
+                    if entry.name.lower() in _MAC_HIDDEN_VOLUMES:
+                        continue
                     try:
-                        if entry.is_dir():
-                            real_p = os.path.realpath(entry.path)
-                            volumes.append({
-                                "name": entry.name,
-                                "path": real_p if real_p == "/" else os.path.abspath(entry.path),
-                                "icon": "drive",
-                                "hasChildren": True,
-                            })
+                        if not entry.is_dir(follow_symlinks=True):
+                            continue
                     except OSError:
                         continue
+                    abs_p = os.path.abspath(entry.path)
+                    real_p = os.path.realpath(entry.path)
+                    fstype, nobrowse = mount_info.get(abs_p, ("", False))
+                    if nobrowse and real_p != "/":
+                        continue
+                    if fstype in _MAC_NETWORK_FSTYPES:
+                        network_drives.append({
+                            "name": entry.name,
+                            "path": abs_p,
+                            "icon": "network",
+                            "hasChildren": True,
+                        })
+                    elif "googledrive" in entry.name.lower().replace(" ", ""):
+                        if os.path.normcase(abs_p) not in cloud_paths_norm:
+                            cloud_drives.append({
+                                "name": entry.name,
+                                "path": abs_p,
+                                "icon": "gdrive",
+                                "hasChildren": True,
+                            })
+                            cloud_paths_norm.add(os.path.normcase(abs_p))
+                    else:
+                        volumes.append({
+                            "name": entry.name,
+                            "path": real_p if real_p == "/" else abs_p,
+                            "icon": "drive",
+                            "hasChildren": True,
+                        })
             except OSError:
                 pass
     elif sys.platform == "win32":
@@ -807,9 +1067,27 @@ def _fs_roots(current_folder: Optional[str]) -> Dict[str, Any]:
 
         for ch in string.ascii_uppercase:
             drv = f"{ch}:\\"
-            if os.path.isdir(drv):
+            if not os.path.isdir(drv):
+                continue
+            if os.path.normcase(os.path.abspath(drv)) in cloud_paths_norm:
+                continue
+            vlabel = _win_volume_label(drv)
+            dtype = 0
+            try:
+                dtype = int(ctypes.windll.kernel32.GetDriveTypeW(drv))
+            except Exception:
+                dtype = 0
+            display_name = f"{vlabel} ({ch}:)" if vlabel else f"{ch}:"
+            if dtype == 4:  # DRIVE_REMOTE (ổ đĩa mạng)
+                network_drives.append({
+                    "name": display_name,
+                    "path": drv,
+                    "icon": "network",
+                    "hasChildren": True,
+                })
+            else:
                 volumes.append({
-                    "name": f"Ổ đĩa ({ch}:)",
+                    "name": display_name,
                     "path": drv,
                     "icon": "drive",
                     "hasChildren": True,
@@ -829,7 +1107,9 @@ def _fs_roots(current_folder: Optional[str]) -> Dict[str, Any]:
         "currentFolder": current_folder,
         "defaultFolder": default_folder,
         "favorites": favorites,
+        "cloudDrives": cloud_drives,
         "volumes": volumes,
+        "networkDrives": network_drives,
     }
 
 
@@ -837,6 +1117,7 @@ def _fs_children(folder_path: str) -> List[Dict[str, Any]]:
     abs_dir = os.path.abspath(os.path.expanduser(folder_path))
     if not os.path.isdir(abs_dir):
         return []
+    is_remote = _is_remote_or_cloud_path(abs_dir)
     folders: List[Dict[str, Any]] = []
     try:
         with os.scandir(abs_dir) as it:
@@ -847,19 +1128,151 @@ def _fs_children(folder_path: str) -> List[Dict[str, Any]]:
                 if sys.platform == "darwin" and name.lower().endswith(_MAC_PACKAGE_SUFFIXES):
                     continue
                 try:
-                    if not entry.is_dir(follow_symlinks=False):
+                    if not entry.is_dir(follow_symlinks=True):
                         continue
                 except OSError:
                     continue
                 folders.append({
                     "name": name,
                     "path": os.path.abspath(entry.path),
-                    "hasChildren": _dir_has_visible_subdirs(entry.path),
+                    # Trên ổ mạng / Google Drive / OneDrive: không gọi scandir lồng thêm cho từng thư mục con để mở siêu nhanh
+                    "hasChildren": True if is_remote else _dir_has_visible_subdirs(entry.path),
                 })
-    except PermissionError:
+    except OSError:
         return []
     folders.sort(key=lambda item: item["name"].lower())
     return folders
+
+
+def _norm_search_text(text: str) -> str:
+    """Chuẩn hóa chuỗi tìm kiếm (không phân biệt hoa thường và bỏ dấu tiếng Việt)."""
+    low = text.lower().replace("đ", "d")
+    decomposed = unicodedata.normalize("NFKD", low)
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
+def _unique_dest_path(dest_dir: str, filename: str) -> str:
+    """Tạo đường dẫn đích không trùng lặp (kiểu Finder: name_copy.ext, name_copy_2.ext)."""
+    cand = os.path.join(dest_dir, filename)
+    if not os.path.exists(cand):
+        return cand
+    stem, ext = os.path.splitext(filename)
+    idx = 1
+    while True:
+        suffix = "_copy" if idx == 1 else f"_copy_{idx}"
+        cand = os.path.join(dest_dir, f"{stem}{suffix}{ext}")
+        if not os.path.exists(cand):
+            return cand
+        idx += 1
+
+
+_SEARCH_SKIP_DIRS = {
+    "node_modules",
+    "__pycache__",
+    ".git",
+    "library",
+    "applications",
+    "system",
+    "volumes",
+    "appdata",
+    "$recycle.bin",
+    "windows",
+}
+
+
+def _fs_search(
+    query: str,
+    root_dirs: List[str],
+    max_folders: int = 30,
+    max_files: int = 60,
+    max_depth: int = 4,
+    max_dirs_scanned: int = 650,
+) -> Dict[str, Any]:
+    """Tìm kiếm nhanh thư mục và file ảnh theo tên (hỗ trợ tiếng Việt có/không dấu)."""
+    q_raw = query.strip()
+    if not q_raw:
+        return {"folders": [], "files": [], "truncated": False}
+
+    q_low = q_raw.lower()
+    q_norm = _norm_search_text(q_raw)
+
+    folders_out: List[Dict[str, Any]] = []
+    files_out: List[Dict[str, Any]] = []
+    seen_dirs: set[str] = set()
+    queue: deque[Tuple[str, int]] = deque()
+
+    for r in root_dirs:
+        if not r or r.startswith("apple_photos://"):
+            continue
+        abs_r = os.path.abspath(os.path.expanduser(r))
+        if os.path.isdir(abs_r) and abs_r not in seen_dirs:
+            seen_dirs.add(abs_r)
+            queue.append((abs_r, 0))
+
+    scanned = 0
+    truncated = False
+
+    while queue:
+        if scanned >= max_dirs_scanned or (len(folders_out) >= max_folders and len(files_out) >= max_files):
+            truncated = True
+            break
+        cur_dir, depth = queue.popleft()
+        scanned += 1
+        cur_name = os.path.basename(cur_dir) or cur_dir
+        try:
+            with os.scandir(cur_dir) as it:
+                entries = list(it)
+        except OSError:
+            continue
+
+        entries.sort(key=lambda e: e.name.lower())
+        for entry in entries:
+            name = entry.name
+            if name.startswith("."):
+                continue
+            name_low = name.lower()
+            if sys.platform == "darwin" and name_low.endswith(_MAC_PACKAGE_SUFFIXES):
+                continue
+            try:
+                is_dir = entry.is_dir(follow_symlinks=False)
+            except OSError:
+                continue
+
+            if is_dir:
+                if name_low in _SEARCH_SKIP_DIRS:
+                    continue
+                abs_p = os.path.abspath(entry.path)
+                matched = (q_low in name_low) or (q_norm in _norm_search_text(name))
+                if matched and len(folders_out) < max_folders:
+                    folders_out.append({
+                        "name": name,
+                        "path": abs_p,
+                        "parentName": cur_name,
+                        "hasChildren": _dir_has_visible_subdirs(abs_p),
+                    })
+                if depth + 1 <= max_depth and abs_p not in seen_dirs:
+                    seen_dirs.add(abs_p)
+                    queue.append((abs_p, depth + 1))
+            else:
+                ext = os.path.splitext(name_low)[1]
+                if ext not in SUPPORTED_IMAGE_EXTENSIONS:
+                    continue
+                matched = (q_low in name_low) or (q_norm in _norm_search_text(name))
+                if matched and len(files_out) < max_files:
+                    fsize = None
+                    try:
+                        fsize = int(entry.stat(follow_symlinks=False).st_size)
+                    except OSError:
+                        pass
+                    files_out.append({
+                        "name": name,
+                        "path": os.path.abspath(entry.path),
+                        "dirPath": cur_dir,
+                        "dirName": cur_name,
+                        "fileSize": fsize,
+                    })
+
+    return {"folders": folders_out, "files": files_out, "truncated": truncated}
 
 
 def _encode_image_from_path_fast(src_path: str, max_dim: int, quality: int = 86) -> Tuple[bytes, str]:
@@ -933,6 +1346,8 @@ def create_server(
     studio = state or StudioState()
     stop_evt = shutdown_event or threading.Event()
 
+    static_cache: Dict[str, Tuple[float, bytes, str]] = {}
+
     class RequestHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
             # Tắt log console thừa để giữ terminal sạch
@@ -947,11 +1362,17 @@ def create_server(
             self.end_headers()
             self.wfile.write(raw)
 
-        def _send_bytes(self, raw: bytes, content_type: str, status: int = 200) -> None:
+        def _send_bytes(
+            self,
+            raw: bytes,
+            content_type: str,
+            status: int = 200,
+            cache_control: str = "no-store",
+        ) -> None:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(raw)))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache_control)
             self.end_headers()
             self.wfile.write(raw)
 
@@ -973,6 +1394,7 @@ def create_server(
 
             if path == "/api/fs/roots":
                 roots = _fs_roots(studio.current_folder)
+                roots["favorites"] = studio.get_favorites_list(roots.get("favorites", []))
                 with studio.lock:
                     roots["savedDefaultFolder"] = studio.default_folder
                     roots["savedDefaultFolderLabel"] = studio.default_folder_label
@@ -985,6 +1407,29 @@ def create_server(
                     self._send_json({"path": "", "folders": []})
                     return
                 self._send_json({"path": os.path.abspath(os.path.expanduser(raw_dir)), "folders": _fs_children(raw_dir)})
+                return
+
+            if path == "/api/fs/search":
+                q = qs.get("q", [""])[0].strip()
+                raw_root = qs.get("root", [""])[0].strip()
+                if not q:
+                    self._send_json({"folders": [], "files": [], "truncated": False})
+                    return
+                search_roots: List[str] = []
+                if raw_root and not raw_root.startswith("apple_photos://"):
+                    search_roots.append(raw_root)
+                elif studio.current_folder and not studio.current_folder.startswith("apple_photos://"):
+                    search_roots.append(studio.current_folder)
+                else:
+                    home = os.path.expanduser("~")
+                    for sub in ("Pictures", "Desktop", "Downloads", "Documents"):
+                        cand = os.path.join(home, sub)
+                        if os.path.isdir(cand):
+                            search_roots.append(cand)
+                    if not search_roots:
+                        search_roots.append(home)
+                res = _fs_search(q, search_roots)
+                self._send_json(res)
                 return
 
             if path.startswith("/api/image/"):
@@ -1007,7 +1452,7 @@ def create_server(
                             if cached is not None:
                                 studio._thumb_cache.move_to_end(cache_key)
                                 ctype = "image/png" if cached[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
-                                self._send_bytes(cached, ctype)
+                                self._send_bytes(cached, ctype, cache_control="private, max-age=3600, immutable")
                                 return
                         src_path = doc.original_source_path() if kind == "original" else doc.current_source_path()
 
@@ -1030,10 +1475,11 @@ def create_server(
                         with studio.lock:
                             studio._thumb_cache[cache_key] = raw
                             studio._thumb_cache.move_to_end(cache_key)
-                            while len(studio._thumb_cache) > 48:
+                            while len(studio._thumb_cache) > 96:
                                 studio._thumb_cache.popitem(last=False)
 
-                    self._send_bytes(raw, ctype)
+                    # URL ảnh đã gắn ?v=<version> bất biến -> cho phép WKWebView / WebView2 giữ trong RAM cache
+                    self._send_bytes(raw, ctype, cache_control="private, max-age=3600, immutable")
                     return
 
             if path.startswith("/api/pdf/print-page/"):
@@ -1118,17 +1564,26 @@ def create_server(
                 self._send_bytes(html.encode("utf-8"), "text/html; charset=utf-8")
                 return
 
-            # Phục vụ tài nguyên tĩnh cục bộ (HTML/CSS/JS) từ smart_doc_studio/web/
+            # Phục vụ tài nguyên tĩnh cục bộ (HTML/CSS/JS) từ RAM cache (tự làm mới nếu file đổi mtime)
             rel = "index.html" if path in ("/", "") else path.lstrip("/")
             full_path = os.path.normpath(os.path.join(WEB_DIR, rel))
             if not full_path.startswith(os.path.normpath(WEB_DIR)) or not os.path.isfile(full_path):
                 self._send_json({"error": "Not found"}, status=404)
                 return
 
-            ctype, _ = mimetypes.guess_type(full_path)
-            with open(full_path, "rb") as f:
-                data = f.read()
-            self._send_bytes(data, ctype or "application/octet-stream")
+            try:
+                mtime = os.path.getmtime(full_path)
+            except OSError:
+                mtime = 0.0
+            cached_static = static_cache.get(full_path)
+            if cached_static is not None and cached_static[0] == mtime:
+                data, ctype = cached_static[1], cached_static[2]
+            else:
+                ctype = mimetypes.guess_type(full_path)[0] or "application/octet-stream"
+                with open(full_path, "rb") as f:
+                    data = f.read()
+                static_cache[full_path] = (mtime, data, ctype)
+            self._send_bytes(data, ctype)
 
         def do_POST(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
@@ -1176,6 +1631,11 @@ def create_server(
                             if vis
                             else "Mỗi khi mở ứng dụng sẽ ẩn thanh công cụ bên phải."
                         )
+                    if "folderSidebarWidth" in payload:
+                        try:
+                            studio.set_folder_sidebar_width(int(payload["folderSidebarWidth"]))
+                        except (TypeError, ValueError):
+                            pass
                     if "defaultFolder" in payload:
                         df = payload.get("defaultFolder")
                         dl = str(payload.get("defaultFolderLabel") or "")
@@ -2298,187 +2758,283 @@ def create_server(
                     self._send_json({**studio.serialize(msg), "cancelled": False, "folderImageCount": count})
                     return
 
-                if path == "/api/apple-photos/browse-album":
-                    album_id = str(payload.get("albumId", "all"))
-                    album_title = str(payload.get("albumTitle", "Tất cả ảnh"))
-                    assets = payload.get("assets") or []
-                    append = bool(payload.get("append", False))
-
-                    new_docs: List[ImageDocument] = []
-                    for idx, asset in enumerate(assets):
-                        aid = str(asset.get("id", "")).strip()
-                        if not aid:
-                            continue
-                        fname = str(asset.get("filename") or f"ApplePhoto_{idx + 1}.jpg")
-                        pw = int(asset.get("width", 0) or 0)
-                        ph = int(asset.get("height", 0) or 0)
-                        data_url = str(asset.get("thumbDataUrl", ""))
-                        try:
-                            if data_url:
-                                b64 = data_url.split(",", 1)[1] if "," in data_url else data_url
-                                raw = base64.b64decode(b64)
-                                with Image.open(io.BytesIO(raw)) as im_t:
-                                    thumb_img = im_t.convert("RGB").copy()
-                            else:
-                                thumb_img = Image.new("RGB", (200, 200), (235, 238, 242))
-                            doc = ImageDocument.from_file(
-                                None,
-                                thumb_img,
-                                display_name=fname,
-                                source="apple_photos",
-                                external_id=aid,
-                                hydrated=False,
-                                declared_size=(pw, ph) if (pw > 0 and ph > 0) else None,
-                            )
-                            fsize = int(it.get("fileSize") or 0)
-                            if fsize > 0:
-                                doc.file_size = fsize
-                            new_docs.append(doc)
-                        except Exception:
-                            continue
-
-                    with studio.lock:
-                        if not append:
-                            for old in studio.documents:
-                                old.dispose()
-                            studio.documents = new_docs
-                            studio._thumb_cache.clear()
-                            studio.current_folder = f"apple_photos://{album_id}"
-                            studio.selected_index = 0 if new_docs else -1
-                        else:
-                            existing_ext = {d.external_id for d in studio.documents if d.external_id}
-                            for d in new_docs:
-                                if d.external_id not in existing_ext:
-                                    studio.documents.append(d)
-                                    existing_ext.add(d.external_id)
-                            if studio.selected_index < 0 and studio.documents:
-                                studio.selected_index = 0
-                    if not append:
-                        gc.collect()
+                if path == "/api/fs/mkdir":
+                    raw_parent = str(payload.get("parentPath") or studio.current_folder or "").strip()
+                    raw_name = str(payload.get("name") or "").strip()
+                    if not raw_parent or raw_parent.startswith("apple_photos://"):
+                        self._send_json({"error": "Không thể tạo thư mục ở vị trí này. Hãy chọn một thư mục trên máy tính."}, status=400)
+                        return
+                    abs_parent = os.path.abspath(os.path.expanduser(raw_parent))
+                    if not os.path.isdir(abs_parent):
+                        self._send_json({"error": f"Thư mục cha không tồn tại: {abs_parent}"}, status=400)
+                        return
+                    if not raw_name or raw_name in (".", "..") or "/" in raw_name or "\\" in raw_name:
+                        self._send_json({"error": "Tên thư mục không hợp lệ (không được chứa ký tự / hoặc \\)."}, status=400)
+                        return
+                    target_dir = os.path.join(abs_parent, raw_name)
+                    if os.path.exists(target_dir):
+                        self._send_json({"error": f"Thư mục '{raw_name}' đã tồn tại."}, status=409)
+                        return
+                    try:
+                        os.mkdir(target_dir)
+                    except OSError as exc:
+                        self._send_json({"error": f"Không thể tạo thư mục: {exc}"}, status=400)
+                        return
                     self._send_json({
-                        **studio.serialize(),
-                        "albumId": album_id,
-                        "albumTitle": album_title,
-                        "loadedCount": len(new_docs),
+                        "ok": True,
+                        "path": os.path.abspath(target_dir),
+                        "name": raw_name,
+                        "parentPath": abs_parent,
+                        "message": f"Đã tạo thư mục '{raw_name}'.",
                     })
                     return
 
-                if path == "/api/apple-photos/hydrate":
-                    raw_items = payload.get("items") or []
-                    hydrated_cnt = 0
-                    temp_dirs = set()
-                    for entry in raw_items:
-                        doc_id = str(entry.get("docId", ""))
-                        aid = str(entry.get("assetId", ""))
-                        fpath = str(entry.get("path", ""))
-                        if fpath:
-                            parent = os.path.dirname(fpath)
-                            if "piccrop_aphotos_" in os.path.basename(parent):
-                                temp_dirs.add(parent)
-                        if not fpath or not os.path.isfile(fpath):
-                            continue
-                        with studio.lock:
-                            doc = studio.get_doc_by_id(doc_id) if doc_id else None
-                            if doc is None and aid:
-                                doc = next((d for d in studio.documents if d.external_id == aid), None)
-                        if doc is None:
-                            continue
-                        try:
-                            full_img = load_image(fpath)
-                            fsize = os.path.getsize(fpath)
-                            with studio.lock:
-                                doc.hydrate_from_image(full_img)
-                                doc.file_size = fsize
-                                studio.clear_thumb_cache(doc.doc_id)
-                            del full_img
-                            hydrated_cnt += 1
-                        except Exception:
-                            continue
-                    for td in temp_dirs:
-                        shutil.rmtree(td, ignore_errors=True)
-                    gc.collect()
-                    self._send_json({**studio.serialize(), "hydratedCount": hydrated_cnt})
+                if path == "/api/fs/favorites/add":
+                    raw_path = str(payload.get("path") or "").strip()
+                    raw_name = str(payload.get("name") or "").strip()
+                    if not raw_path or raw_path.startswith("apple_photos://"):
+                        self._send_json({"error": "Đường dẫn thư mục không hợp lệ."}, status=400)
+                        return
+                    ok, msg = studio.add_favorite_folder(raw_path, raw_name)
+                    if not ok:
+                        self._send_json({"error": msg}, status=400)
+                        return
+                    self._send_json({"ok": True, "favorites": studio.get_favorites_list(), "message": msg})
                     return
 
-                if path == "/api/apple-photos/import-paths":
-                    raw_items = payload.get("items") or []
-                    replace = bool(payload.get("replace", False))
-                    decoded_items = []
-                    errs: List[str] = []
-                    temp_dirs_to_clean = set()
-                    for entry in raw_items:
-                        fpath = str(entry.get("path", ""))
-                        fname = str(entry.get("filename") or os.path.basename(fpath) or "ApplePhoto.jpg")
-                        aid = str(entry.get("assetId") or "") or None
-                        if fpath:
-                            parent = os.path.dirname(fpath)
-                            if "piccrop_aphotos_" in os.path.basename(parent):
-                                temp_dirs_to_clean.add(parent)
+                if path == "/api/fs/favorites/remove":
+                    raw_path = str(payload.get("path") or "").strip()
+                    if not raw_path:
+                        self._send_json({"error": "Đường dẫn thư mục trống."}, status=400)
+                        return
+                    _, msg = studio.remove_favorite_folder(raw_path)
+                    self._send_json({"ok": True, "favorites": studio.get_favorites_list(), "message": msg})
+                    return
+
+                if path == "/api/fs/favorites/pick":
+                    chosen = native_choose_folder_dialog("Chọn thư mục thêm vào mục Yêu thích")
+                    if not chosen:
+                        self._send_json({"ok": True, "cancelled": True})
+                        return
+                    ok, msg = studio.add_favorite_folder(chosen)
+                    if not ok:
+                        self._send_json({"error": msg}, status=400)
+                        return
+                    self._send_json({
+                        "ok": True,
+                        "cancelled": False,
+                        "addedPath": os.path.abspath(chosen),
+                        "favorites": studio.get_favorites_list(),
+                        "message": msg,
+                    })
+                    return
+
+                if path == "/api/fs/connect-network":
+                    raw_addr = str(payload.get("address") or "").strip()
+                    if not raw_addr:
+                        self._send_json({"error": "Vui lòng nhập địa chỉ ổ đĩa mạng."}, status=400)
+                        return
+                    # Nếu là đường dẫn đã gắn sẵn (/Volumes/..., \\server\share, Z:\...) -> mở duyệt luôn
+                    if os.path.isdir(raw_addr):
+                        count, _ = studio.browse_folder(raw_addr)
+                        self._send_json({
+                            **studio.serialize(f"Đã mở ổ đĩa mạng ({count} ảnh)."),
+                            "opened": True,
+                            "folderImageCount": count,
+                        })
+                        return
+                    # Trên macOS: hỗ trợ mở smb://, afp://, nfs://, cifs://, webdav:// qua Finder mount chuẩn hệ thống
+                    if sys.platform == "darwin" and any(
+                        raw_addr.lower().startswith(p) for p in ("smb://", "afp://", "nfs://", "cifs://", "http://", "https://")
+                    ):
                         try:
-                            im = load_image(fpath)
-                            decoded_items.append((fname, im, aid))
+                            subprocess.Popen(["open", raw_addr])
                         except Exception as exc:
-                            errs.append(f"{fname}: {exc}")
-
-                    loaded, _, add_errs = studio.add_external_images(
-                        decoded_items,
-                        source="apple_photos",
-                        replace=replace,
+                            self._send_json({"error": f"Không thể gọi kết nối máy chủ: {exc}"}, status=500)
+                            return
+                        self._send_json({
+                            "ok": True,
+                            "opened": False,
+                            "message": "Đã mở hộp thoại kết nối của macOS. Sau khi gắn ổ đĩa xong, bấm nút ↻ ở cột trái để hiển thị.",
+                        })
+                        return
+                    self._send_json(
+                        {"error": f"Không truy cập được đường dẫn mạng: {raw_addr}. Hãy kiểm tra kết nối hoặc gắn ổ đĩa trước."},
+                        status=400,
                     )
-                    for td in temp_dirs_to_clean:
-                        shutil.rmtree(td, ignore_errors=True)
-                    gc.collect()
-                    msg = f"Đã mở {loaded} ảnh từ Apple Photos."
-                    if errs or add_errs:
-                        msg += f" ({len(errs) + len(add_errs)} lỗi)"
-                    self._send_json({**studio.serialize(msg), "loadedCount": loaded})
                     return
 
-                if path == "/api/export-temp-images":
-                    target_ids = payload.get("targetIds") or []
+                if path == "/api/fs/paste":
+                    mode = str(payload.get("mode") or "copy").lower()
+                    if mode not in ("copy", "cut"):
+                        self._send_json({"error": "Chế độ dán không hợp lệ (chỉ hỗ trợ copy hoặc cut)."}, status=400)
+                        return
+                    raw_dest = str(payload.get("destDir") or studio.current_folder or "").strip()
+                    if not raw_dest or raw_dest.startswith("apple_photos://"):
+                        self._send_json({"error": "Hãy chọn một thư mục trên máy tính để dán ảnh."}, status=400)
+                        return
+                    abs_dest = os.path.abspath(os.path.expanduser(raw_dest))
+                    if not os.path.isdir(abs_dest):
+                        self._send_json({"error": f"Thư mục đích không tồn tại: {abs_dest}"}, status=400)
+                        return
+
+                    raw_sources = payload.get("sourcePaths") or []
+                    pasted_paths: List[str] = []
+                    skipped = 0
+                    errors: List[str] = []
+                    affected_src_dirs: set[str] = set()
+
+                    for raw_src in raw_sources:
+                        if not raw_src:
+                            continue
+                        abs_src = os.path.abspath(os.path.expanduser(str(raw_src)))
+                        if not os.path.isfile(abs_src):
+                            errors.append(f"Không tìm thấy: {os.path.basename(abs_src)}")
+                            continue
+                        src_dir = os.path.dirname(abs_src)
+                        if mode == "cut" and os.path.normcase(src_dir) == os.path.normcase(abs_dest):
+                            skipped += 1
+                            continue
+                        dst = _unique_dest_path(abs_dest, os.path.basename(abs_src))
+                        try:
+                            if mode == "cut":
+                                shutil.move(abs_src, dst)
+                                affected_src_dirs.add(os.path.normcase(src_dir))
+                            else:
+                                shutil.copy2(abs_src, dst)
+                            pasted_paths.append(os.path.abspath(dst))
+                        except OSError as exc:
+                            errors.append(f"{os.path.basename(abs_src)}: {exc}")
+
+                    # Làm mới danh sách ảnh nếu thư mục đang duyệt bị thay đổi
+                    cur_norm = (
+                        os.path.normcase(os.path.abspath(studio.current_folder))
+                        if (studio.current_folder and not studio.current_folder.startswith("apple_photos://"))
+                        else ""
+                    )
+                    if cur_norm and (cur_norm == os.path.normcase(abs_dest) or cur_norm in affected_src_dirs):
+                        studio.browse_folder(studio.current_folder)
+
+                    dest_name = os.path.basename(abs_dest) or abs_dest
+                    verb = "di chuyển" if mode == "cut" else "sao chép"
+                    if pasted_paths:
+                        msg = f"Đã {verb} {len(pasted_paths)} ảnh vào '{dest_name}'."
+                    elif skipped > 0:
+                        msg = "Ảnh đã nằm sẵn trong thư mục này."
+                    else:
+                        msg = "Không có ảnh nào được dán."
+                    if errors:
+                        msg += f" ({len(errors)} lỗi)"
+                    self._send_json({
+                        **studio.serialize(msg),
+                        "pastedPaths": pasted_paths,
+                        "pastedCount": len(pasted_paths),
+                        "skippedCount": skipped,
+                        "errors": errors,
+                    })
+                    return
+
+                if path == "/api/prepare-share-files":
+                    raw_ids = payload.get("targetIds") or []
                     with studio.lock:
-                        if target_ids:
-                            id_set = {str(i) for i in target_ids}
-                            targets = [d for d in studio.documents if d.doc_id in id_set]
+                        if raw_ids:
+                            id_set = {str(x) for x in raw_ids}
+                            docs = [d for d in studio.documents if d.doc_id in id_set]
                         else:
                             cur = studio.current_doc()
-                            targets = [cur] if cur is not None else []
-                        quality = studio.save_quality
-
-                    if not targets:
-                        self._send_json({"error": "Chưa chọn ảnh nào để lưu vào Apple Photos."}, status=400)
+                            docs = [cur] if cur is not None else []
+                    if not docs:
+                        self._send_json({"error": "Chưa chọn ảnh nào để chia sẻ."}, status=400)
                         return
 
-                    out_dir = tempfile.mkdtemp(prefix="piccrop_ap_save_")
                     out_paths: List[str] = []
-                    for idx, doc in enumerate(targets):
-                        with studio.lock:
-                            img_copy = doc.current
-                            disp = doc.display_name
-                        stem = os.path.splitext(disp)[0] or f"PicCrop_{idx + 1:02d}"
-                        ext = ".png" if img_copy.mode == "RGBA" else ".jpg"
-                        dst = os.path.join(out_dir, f"{idx + 1:02d}_{stem}{ext}")
-                        saved = save_image(img_copy, dst, quality=quality)
-                        del img_copy
-                        out_paths.append(saved)
-                    gc.collect()
-                    self._send_json({"paths": out_paths})
+                    out_names: List[str] = []
+                    temp_dir: Optional[str] = None
+                    used_names: set[str] = set()
+
+                    for idx, d in enumerate(docs):
+                        if not d.dirty and d.file_path and os.path.isfile(d.file_path):
+                            out_paths.append(os.path.abspath(d.file_path))
+                            out_names.append(d.display_name)
+                            continue
+                        if temp_dir is None:
+                            temp_dir = tempfile.mkdtemp(prefix="piccrop_share_")
+                            with studio.lock:
+                                studio._share_temp_dirs.append(temp_dir)
+                        img = d.current_image()
+                        base_name = d.display_name or f"PicCrop_{idx + 1}.jpg"
+                        stem, ext = os.path.splitext(base_name)
+                        if img.mode == "RGBA":
+                            ext = ".png"
+                        elif ext.lower() not in (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tiff", ".tif"):
+                            ext = ".jpg"
+                        cand_name = f"{stem}{ext}"
+                        n = 2
+                        while cand_name.lower() in used_names:
+                            cand_name = f"{stem}_{n}{ext}"
+                            n += 1
+                        used_names.add(cand_name.lower())
+                        saved = save_image(img, os.path.join(temp_dir, cand_name), quality=100)
+                        out_paths.append(os.path.abspath(saved))
+                        out_names.append(cand_name)
+
+                    self._send_json({"paths": out_paths, "names": out_names, "count": len(out_paths)})
                     return
 
-                if path == "/api/open-icloud-folder":
-                    ic_dir = studio._windows_icloud_dir()
-                    if not ic_dir:
-                        self._send_json({"error": "Không tìm thấy thư mục iCloud Photos trên máy Windows này."}, status=404)
-                        return
-                    paths = native_open_images_dialog(title="Chọn ảnh từ iCloud Photos", initial_dir=ic_dir)
+                if path == "/api/share-files":
+                    action = str(payload.get("action") or "copy_clipboard").lower()
+                    paths = [str(p) for p in (payload.get("paths") or []) if p and os.path.isfile(str(p))]
                     if not paths:
-                        self._send_json(studio.serialize())
+                        self._send_json({"error": "Không tìm thấy file ảnh hợp lệ để chia sẻ."}, status=400)
                         return
-                    loaded, _, errs = studio.add_paths(paths, replace=bool(payload.get("replace", False)))
-                    msg = f"Đã mở {loaded} ảnh từ iCloud Photos."
-                    if errs:
-                        msg += f" ({len(errs)} lỗi)"
-                    self._send_json(studio.serialize(msg))
+                    if action == "reveal":
+                        try:
+                            if sys.platform == "darwin":
+                                subprocess.Popen(["open", "-R", paths[0]])
+                            elif sys.platform == "win32":
+                                subprocess.Popen(["explorer", "/select,", os.path.normpath(paths[0])])
+                            else:
+                                subprocess.Popen(["xdg-open", os.path.dirname(paths[0])])
+                            self._send_json({"ok": True, "message": "Đã mở thư mục chứa file ảnh."})
+                        except Exception as exc:
+                            self._send_json({"error": f"Không mở được thư mục: {exc}"}, status=500)
+                        return
+
+                    if action == "copy_clipboard":
+                        try:
+                            if sys.platform == "win32":
+                                ps_paths = ",".join("'" + p.replace("'", "''") + "'" for p in paths)
+                                subprocess.run(
+                                    [
+                                        "powershell",
+                                        "-NoProfile",
+                                        "-NonInteractive",
+                                        "-Command",
+                                        f"Set-Clipboard -Path @({ps_paths})",
+                                    ],
+                                    check=True,
+                                    timeout=10,
+                                )
+                            elif sys.platform == "darwin":
+                                # Fallback khi chạy trình duyệt ngoài host Swift: sao chép danh sách file vào clipboard Finder
+                                items_as = ", ".join(
+                                    f'(POSIX file "{p.replace(chr(92), chr(92)*2).replace(chr(34), chr(92)+chr(34))}")'
+                                    for p in paths
+                                )
+                                subprocess.run(
+                                    ["osascript", "-e", f"set the clipboard to {{{items_as}}}"],
+                                    check=True,
+                                    timeout=10,
+                                )
+                            self._send_json({
+                                "ok": True,
+                                "message": f"Đã sao chép {len(paths)} file ảnh — bấm Ctrl+V / ⌘V vào Zalo, Mail, Telegram… để gửi ngay.",
+                            })
+                        except Exception as exc:
+                            self._send_json({"error": f"Không thể sao chép file ảnh: {exc}"}, status=500)
+                        return
+
+                    self._send_json({"error": "Hành động chia sẻ không được hỗ trợ."}, status=400)
                     return
 
                 if path == "/api/set-default-viewer":

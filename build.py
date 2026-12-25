@@ -58,10 +58,6 @@ INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
     <string>13.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
-    <key>NSPhotoLibraryUsageDescription</key>
-    <string>PicCrop cần quyền truy cập Apple Photos để duyệt, mở chỉnh sửa, lưu ảnh và quản lý thư viện ảnh của bạn.</string>
-    <key>NSPhotoLibraryAddUsageDescription</key>
-    <string>PicCrop cần quyền lưu ảnh đã chỉnh sửa vào thư viện Apple Photos của bạn.</string>
     <key>NSHumanReadableCopyright</key>
     <string>© {author} ({email})</string>
     <key>CFBundleDocumentTypes</key>
@@ -699,7 +695,6 @@ def build_macos() -> None:
         "-framework", "AppKit",
         "-framework", "CoreServices",
         "-framework", "PDFKit",
-        "-framework", "Photos",
         "-framework", "WebKit",
         str(swift_src),
         "-o", str(host_bin),
