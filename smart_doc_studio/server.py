@@ -94,7 +94,7 @@ def _osascript(script: str) -> Optional[str]:
         return None
 
 
-def native_open_images_dialog(title: str = "Chọn ảnh") -> List[str]:
+def native_open_images_dialog(title: str = "Chọn ảnh", initial_dir: Optional[str] = None) -> List[str]:
     """Mở hộp thoại chọn nhiều ảnh gốc của hệ điều hành."""
     if sys.platform == "darwin":
         safe_title = title.replace('"', '\\"')
@@ -122,9 +122,9 @@ def native_open_images_dialog(title: str = "Chọn ảnh") -> List[str]:
     root.attributes("-topmost", True)
     try:
         exts = " ".join(f"*{e}" for e in SUPPORTED_IMAGE_EXTENSIONS)
-        paths = filedialog.askopenfilenames(
-            title=title,
-            filetypes=[
+        kwargs: Dict[str, Any] = {
+            "title": title,
+            "filetypes": [
                 ("Tất cả file ảnh", exts),
                 ("HEIC / HEIF (iPhone)", "*.heic *.heif *.hif *.avif"),
                 ("JPEG", "*.jpg *.jpeg *.jfif"),
@@ -132,7 +132,10 @@ def native_open_images_dialog(title: str = "Chọn ảnh") -> List[str]:
                 ("WEBP / GIF / JP2", "*.webp *.gif *.jp2 *.j2k"),
                 ("TIFF / BMP / ICO / TGA", "*.tif *.tiff *.bmp *.ico *.tga"),
             ],
-        )
+        }
+        if initial_dir and os.path.isdir(initial_dir):
+            kwargs["initialdir"] = initial_dir
+        paths = filedialog.askopenfilenames(**kwargs)
         return list(paths) if paths else []
     finally:
         root.destroy()
@@ -202,6 +205,36 @@ def native_choose_folder_dialog(title: str = "Chọn thư mục lưu ảnh") -> 
 # ---------------------------------------------------------------------------
 
 
+def _app_settings_path() -> str:
+    if sys.platform == "win32":
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "PicCrop", "settings.json")
+    return os.path.join(os.path.expanduser("~"), ".config", "piccrop", "settings.json")
+
+
+def _load_app_settings() -> Dict[str, Any]:
+    try:
+        p = _app_settings_path()
+        if os.path.isfile(p):
+            with open(p, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _save_app_settings(data: Dict[str, Any]) -> None:
+    try:
+        p = _app_settings_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+
+
 class StudioState:
     """Quản lý toàn bộ ảnh, cấu hình và thao tác chỉnh sửa ở phía Python."""
 
@@ -209,6 +242,11 @@ class StudioState:
         self.lock = threading.RLock()
         self.documents: List[ImageDocument] = []
         self.selected_index: int = -1
+        self.current_folder: Optional[str] = None
+        saved_cfg = _load_app_settings()
+        self.default_folder: Optional[str] = str(saved_cfg.get("defaultFolder") or "").strip() or None
+        self.default_folder_label: str = str(saved_cfg.get("defaultFolderLabel") or "").strip()
+        self.inspector_visible_on_open: bool = bool(saved_cfg.get("inspectorVisibleOnOpen", True))
         self.auto_crop_on_open: bool = False
         self.crop_tolerance: int = 24
         self.save_quality: int = 100
@@ -254,6 +292,39 @@ class StudioState:
             return self.documents[self.selected_index]
         return None
 
+    def _windows_icloud_dir(self) -> Optional[str]:
+        if sys.platform != "win32":
+            return None
+        home = os.path.expanduser("~")
+        for rel in (
+            os.path.join("Pictures", "iCloud Photos", "Photos"),
+            os.path.join("Pictures", "iCloud Photos", "Downloads"),
+            os.path.join("Pictures", "iCloud Photos"),
+        ):
+            cand = os.path.join(home, rel)
+            if os.path.isdir(cand):
+                return cand
+        return None
+
+    def set_default_folder(self, folder_path: Optional[str], label: str = "") -> None:
+        with self.lock:
+            cleaned = (folder_path or "").strip() or None
+            if cleaned and not cleaned.startswith("apple_photos://"):
+                cleaned = os.path.abspath(os.path.expanduser(cleaned))
+            self.default_folder = cleaned
+            self.default_folder_label = (label or "").strip()
+            cfg = _load_app_settings()
+            cfg["defaultFolder"] = cleaned or ""
+            cfg["defaultFolderLabel"] = self.default_folder_label
+            _save_app_settings(cfg)
+
+    def set_inspector_visible_on_open(self, visible: bool) -> None:
+        with self.lock:
+            self.inspector_visible_on_open = bool(visible)
+            cfg = _load_app_settings()
+            cfg["inspectorVisibleOnOpen"] = self.inspector_visible_on_open
+            _save_app_settings(cfg)
+
     def serialize(self, message: str = "") -> Dict[str, Any]:
         with self.lock:
             return {
@@ -262,14 +333,20 @@ class StudioState:
                 "author": __author__,
                 "email": __email__,
                 "platform": sys.platform,
+                "currentFolder": self.current_folder,
                 "documents": [d.to_meta(i) for i, d in enumerate(self.documents)],
                 "selectedIndex": self.selected_index,
                 "settings": {
                     "autoCropOnOpen": self.auto_crop_on_open,
                     "cropTolerance": self.crop_tolerance,
                     "saveQuality": self.save_quality,
+                    "defaultFolder": self.default_folder,
+                    "defaultFolderLabel": self.default_folder_label,
+                    "inspectorVisibleOnOpen": self.inspector_visible_on_open,
                 },
                 "aiCrop": self.ai_config.to_public_dict(),
+                "hasWindowsICloudPhotos": self._windows_icloud_dir() is not None,
+                "windowsICloudPhotosDir": self._windows_icloud_dir(),
                 "pageSizes": list(PAGE_SIZES_MM.keys()),
                 "message": message,
             }
@@ -323,8 +400,16 @@ class StudioState:
         img: Image.Image,
         file_path: Optional[str],
         display_name: Optional[str] = None,
+        source: str = "local",
+        external_id: Optional[str] = None,
     ) -> Tuple[ImageDocument, bool, str]:
-        doc = ImageDocument.from_file(file_path, img, display_name=display_name)
+        doc = ImageDocument.from_file(
+            file_path,
+            img,
+            display_name=display_name,
+            source=source,
+            external_id=external_id,
+        )
         ow, oh = doc.original.size
         did_crop = False
         used_method = ""
@@ -405,6 +490,96 @@ class StudioState:
 
         return loaded, cropped_cnt, errors
 
+    def add_external_images(
+        self,
+        items: List[Tuple[str, Image.Image, Optional[str]]],
+        *,
+        source: str,
+        replace: bool = False,
+    ) -> Tuple[int, int, List[str]]:
+        """Nạp danh sách ảnh từ Apple Photos (không trỏ file gốc trên ổ đĩa cục bộ)."""
+        loaded = 0
+        cropped_cnt = 0
+        errors: List[str] = []
+        ingested: List[Tuple[ImageDocument, bool]] = []
+
+        for name, img, ext_id in items:
+            try:
+                doc, did_crop, _ = self._ingest_image(
+                    img,
+                    file_path=None,
+                    display_name=name,
+                    source=source,
+                    external_id=ext_id,
+                )
+                ingested.append((doc, did_crop))
+            except Exception as exc:
+                errors.append(f"{name}: {exc}")
+
+        with self.lock:
+            if replace:
+                for old in self.documents:
+                    old.dispose()
+                self.documents.clear()
+                self._thumb_cache.clear()
+                self.selected_index = -1
+            first_new = len(self.documents)
+            for doc, did_crop in ingested:
+                self.documents.append(doc)
+                loaded += 1
+                if did_crop:
+                    cropped_cnt += 1
+            if loaded > 0 and (replace or self.selected_index < 0):
+                self.selected_index = first_new
+
+        if replace:
+            gc.collect()
+        return loaded, cropped_cnt, errors
+
+    def browse_folder(self, folder_path: str) -> Tuple[int, List[str]]:
+        """Duyệt nhanh toàn bộ ảnh trong 1 thư mục kiểu Finder (chỉ đọc header, 0 MB pixel RAM)."""
+        abs_dir = os.path.abspath(os.path.expanduser(folder_path))
+        if not os.path.isdir(abs_dir):
+            raise FileNotFoundError(f"Thư mục không tồn tại: {abs_dir}")
+
+        image_entries: List[Tuple[str, str]] = []
+        errors: List[str] = []
+        try:
+            with os.scandir(abs_dir) as it:
+                for entry in it:
+                    name = entry.name
+                    if name.startswith("."):
+                        continue
+                    try:
+                        if not entry.is_file():
+                            continue
+                    except OSError:
+                        continue
+                    ext = os.path.splitext(name)[1].lower()
+                    if ext in SUPPORTED_IMAGE_EXTENSIONS:
+                        image_entries.append((name.lower(), entry.path))
+        except PermissionError:
+            raise PermissionError(f"Không có quyền truy cập thư mục: {abs_dir}")
+
+        image_entries.sort(key=lambda item: item[0])
+        new_docs: List[ImageDocument] = []
+        for _, fpath in image_entries:
+            try:
+                new_docs.append(ImageDocument.from_disk_path_lazy(fpath))
+            except Exception as exc:
+                errors.append(f"{os.path.basename(fpath)}: {exc}")
+
+        with self.lock:
+            for old in self.documents:
+                old.dispose()
+            self.documents = new_docs
+            self._thumb_cache.clear()
+            self.current_folder = abs_dir
+            self.selected_index = 0 if new_docs else -1
+
+        gc.collect()
+        return len(new_docs), errors
+
     def add_uploaded_files(self, files: List[Dict[str, str]], replace: bool = False) -> Tuple[int, int, List[str]]:
         loaded = 0
         cropped_cnt = 0
@@ -440,6 +615,7 @@ class StudioState:
                             f.write(raw)
                         img = load_image(tmp_f)
                 doc, did_crop, _ = self._ingest_image(img, file_path=None, display_name=name)
+                doc.file_size = len(raw)
                 del img
                 ingested.append((doc, did_crop))
             except Exception as exc:
@@ -558,6 +734,134 @@ def move_to_trash(file_path: str) -> None:
     shutil.move(abs_path, dst)
 
 
+_MAC_PACKAGE_SUFFIXES = (".app", ".photoslibrary", ".bundle", ".framework", ".pkg", ".rtfd", ".xcodeproj", ".xcworkspace")
+
+
+def _dir_has_visible_subdirs(dir_path: str) -> bool:
+    try:
+        with os.scandir(dir_path) as it:
+            for entry in it:
+                name = entry.name
+                if name.startswith("."):
+                    continue
+                if sys.platform == "darwin" and name.lower().endswith(_MAC_PACKAGE_SUFFIXES):
+                    continue
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        return True
+                except OSError:
+                    continue
+    except OSError:
+        return False
+    return False
+
+
+def _fs_roots(current_folder: Optional[str]) -> Dict[str, Any]:
+    home = os.path.expanduser("~")
+    fav_specs = [
+        ("Pictures", "Hình ảnh", "pictures"),
+        ("Desktop", "Màn hình nền", "desktop"),
+        ("Downloads", "Tải về", "downloads"),
+        ("Documents", "Tài liệu", "documents"),
+    ]
+    favorites: List[Dict[str, Any]] = []
+    for sub, label, icon in fav_specs:
+        full = os.path.join(home, sub)
+        if os.path.isdir(full):
+            favorites.append({
+                "name": label,
+                "path": os.path.abspath(full),
+                "icon": icon,
+                "hasChildren": True,
+            })
+    favorites.append({
+        "name": os.path.basename(home) or "Home",
+        "path": os.path.abspath(home),
+        "icon": "home",
+        "hasChildren": True,
+    })
+
+    volumes: List[Dict[str, Any]] = []
+    if sys.platform == "darwin":
+        vol_root = "/Volumes"
+        if os.path.isdir(vol_root):
+            try:
+                for entry in sorted(os.scandir(vol_root), key=lambda e: e.name.lower()):
+                    if entry.name.startswith("."):
+                        continue
+                    try:
+                        if entry.is_dir():
+                            real_p = os.path.realpath(entry.path)
+                            volumes.append({
+                                "name": entry.name,
+                                "path": real_p if real_p == "/" else os.path.abspath(entry.path),
+                                "icon": "drive",
+                                "hasChildren": True,
+                            })
+                    except OSError:
+                        continue
+            except OSError:
+                pass
+    elif sys.platform == "win32":
+        import string
+
+        for ch in string.ascii_uppercase:
+            drv = f"{ch}:\\"
+            if os.path.isdir(drv):
+                volumes.append({
+                    "name": f"Ổ đĩa ({ch}:)",
+                    "path": drv,
+                    "icon": "drive",
+                    "hasChildren": True,
+                })
+    else:
+        volumes.append({"name": "/", "path": "/", "icon": "drive", "hasChildren": True})
+
+    default_folder = current_folder
+    if not default_folder or not os.path.isdir(default_folder):
+        for cand in (os.path.join(home, "Pictures"), os.path.join(home, "Desktop"), home):
+            if os.path.isdir(cand):
+                default_folder = os.path.abspath(cand)
+                break
+
+    return {
+        "home": os.path.abspath(home),
+        "currentFolder": current_folder,
+        "defaultFolder": default_folder,
+        "favorites": favorites,
+        "volumes": volumes,
+    }
+
+
+def _fs_children(folder_path: str) -> List[Dict[str, Any]]:
+    abs_dir = os.path.abspath(os.path.expanduser(folder_path))
+    if not os.path.isdir(abs_dir):
+        return []
+    folders: List[Dict[str, Any]] = []
+    try:
+        with os.scandir(abs_dir) as it:
+            for entry in it:
+                name = entry.name
+                if name.startswith("."):
+                    continue
+                if sys.platform == "darwin" and name.lower().endswith(_MAC_PACKAGE_SUFFIXES):
+                    continue
+                try:
+                    if not entry.is_dir(follow_symlinks=False):
+                        continue
+                except OSError:
+                    continue
+                folders.append({
+                    "name": name,
+                    "path": os.path.abspath(entry.path),
+                    "hasChildren": _dir_has_visible_subdirs(entry.path),
+                })
+    except PermissionError:
+        return []
+    folders.sort(key=lambda item: item["name"].lower())
+    return folders
+
+
 def _encode_image_from_path_fast(src_path: str, max_dim: int, quality: int = 86) -> Tuple[bytes, str]:
     """Đọc và thu nhỏ trực tiếp từ đĩa (giữ PNG trong suốt nếu ảnh có alpha, ngược lại dùng JPEG siêu nhẹ)."""
     try:
@@ -665,6 +969,22 @@ def create_server(
 
             if path == "/api/state":
                 self._send_json(studio.serialize())
+                return
+
+            if path == "/api/fs/roots":
+                roots = _fs_roots(studio.current_folder)
+                with studio.lock:
+                    roots["savedDefaultFolder"] = studio.default_folder
+                    roots["savedDefaultFolderLabel"] = studio.default_folder_label
+                self._send_json(roots)
+                return
+
+            if path == "/api/fs/children":
+                raw_dir = qs.get("path", [""])[0]
+                if not raw_dir:
+                    self._send_json({"path": "", "folders": []})
+                    return
+                self._send_json({"path": os.path.abspath(os.path.expanduser(raw_dir)), "folders": _fs_children(raw_dir)})
                 return
 
             if path.startswith("/api/image/"):
@@ -840,6 +1160,7 @@ def create_server(
                     return
 
                 if path == "/api/settings":
+                    msg = "Đã cập nhật cài đặt."
                     with studio.lock:
                         if "autoCropOnOpen" in payload:
                             studio.auto_crop_on_open = bool(payload["autoCropOnOpen"])
@@ -847,7 +1168,47 @@ def create_server(
                             studio.crop_tolerance = int(np.clip(int(payload["cropTolerance"]), 8, 60))
                         if "saveQuality" in payload:
                             studio.save_quality = int(np.clip(int(payload["saveQuality"]), 50, 100))
-                    self._send_json(studio.serialize("Đã cập nhật cài đặt."))
+                    if "inspectorVisibleOnOpen" in payload:
+                        vis = bool(payload["inspectorVisibleOnOpen"])
+                        studio.set_inspector_visible_on_open(vis)
+                        msg = (
+                            "Mỗi khi mở ứng dụng sẽ hiện thanh công cụ bên phải."
+                            if vis
+                            else "Mỗi khi mở ứng dụng sẽ ẩn thanh công cụ bên phải."
+                        )
+                    if "defaultFolder" in payload:
+                        df = payload.get("defaultFolder")
+                        dl = str(payload.get("defaultFolderLabel") or "")
+                        if df and not str(df).startswith("apple_photos://"):
+                            abs_df = os.path.abspath(os.path.expanduser(str(df)))
+                            if not os.path.isdir(abs_df):
+                                self._send_json({"error": f"Thư mục không tồn tại: {abs_df}"}, status=400)
+                                return
+                            studio.set_default_folder(abs_df, dl or os.path.basename(abs_df) or abs_df)
+                            msg = f"Đã đặt thư mục mặc định khi mở ứng dụng: {dl or os.path.basename(abs_df) or abs_df}"
+                        elif df and str(df).startswith("apple_photos://"):
+                            studio.set_default_folder(str(df), dl or "Apple Photos")
+                            msg = f"Đã đặt thư mục mặc định khi mở ứng dụng: Apple Photos › {dl or 'Tất cả ảnh'}"
+                        else:
+                            studio.set_default_folder(None, "")
+                            msg = "Đã hủy thư mục mặc định (dùng mặc định hệ thống)."
+                    self._send_json(studio.serialize(msg))
+                    return
+
+                if path == "/api/fs/pick-default-folder":
+                    chosen = native_choose_folder_dialog("Chọn thư mục mặc định mỗi khi mở PicCrop")
+                    if not chosen:
+                        self._send_json({**studio.serialize(), "cancelled": True})
+                        return
+                    abs_chosen = os.path.abspath(chosen)
+                    label = os.path.basename(abs_chosen) or abs_chosen
+                    studio.set_default_folder(abs_chosen, label)
+                    count, _ = studio.browse_folder(abs_chosen)
+                    self._send_json({
+                        **studio.serialize(f"Đã đặt '{label}' làm thư mục mặc định khi mở ứng dụng ({count} ảnh)."),
+                        "cancelled": False,
+                        "folderImageCount": count,
+                    })
                     return
 
                 if path == "/api/open-dialog":
@@ -1911,6 +2272,213 @@ def create_server(
                             "imageCount": n_imgs,
                         }
                     )
+                    return
+
+                if path == "/api/fs/browse":
+                    raw_dir = str(payload.get("path", "")).strip()
+                    if not raw_dir:
+                        self._send_json({"error": "Đường dẫn thư mục trống."}, status=400)
+                        return
+                    count, errs = studio.browse_folder(raw_dir)
+                    msg = ""
+                    if errs:
+                        msg = f"Đã tải {count} ảnh ({len(errs)} file không đọc được)."
+                    self._send_json({**studio.serialize(msg), "folderImageCount": count})
+                    return
+
+                if path == "/api/fs/pick-folder":
+                    chosen = native_choose_folder_dialog("Chọn thư mục chứa ảnh để duyệt")
+                    if not chosen:
+                        self._send_json({**studio.serialize(), "cancelled": True})
+                        return
+                    count, errs = studio.browse_folder(chosen)
+                    msg = f"Đang duyệt thư mục ({count} ảnh)"
+                    if errs:
+                        msg += f" ({len(errs)} lỗi)"
+                    self._send_json({**studio.serialize(msg), "cancelled": False, "folderImageCount": count})
+                    return
+
+                if path == "/api/apple-photos/browse-album":
+                    album_id = str(payload.get("albumId", "all"))
+                    album_title = str(payload.get("albumTitle", "Tất cả ảnh"))
+                    assets = payload.get("assets") or []
+                    append = bool(payload.get("append", False))
+
+                    new_docs: List[ImageDocument] = []
+                    for idx, asset in enumerate(assets):
+                        aid = str(asset.get("id", "")).strip()
+                        if not aid:
+                            continue
+                        fname = str(asset.get("filename") or f"ApplePhoto_{idx + 1}.jpg")
+                        pw = int(asset.get("width", 0) or 0)
+                        ph = int(asset.get("height", 0) or 0)
+                        data_url = str(asset.get("thumbDataUrl", ""))
+                        try:
+                            if data_url:
+                                b64 = data_url.split(",", 1)[1] if "," in data_url else data_url
+                                raw = base64.b64decode(b64)
+                                with Image.open(io.BytesIO(raw)) as im_t:
+                                    thumb_img = im_t.convert("RGB").copy()
+                            else:
+                                thumb_img = Image.new("RGB", (200, 200), (235, 238, 242))
+                            doc = ImageDocument.from_file(
+                                None,
+                                thumb_img,
+                                display_name=fname,
+                                source="apple_photos",
+                                external_id=aid,
+                                hydrated=False,
+                                declared_size=(pw, ph) if (pw > 0 and ph > 0) else None,
+                            )
+                            fsize = int(it.get("fileSize") or 0)
+                            if fsize > 0:
+                                doc.file_size = fsize
+                            new_docs.append(doc)
+                        except Exception:
+                            continue
+
+                    with studio.lock:
+                        if not append:
+                            for old in studio.documents:
+                                old.dispose()
+                            studio.documents = new_docs
+                            studio._thumb_cache.clear()
+                            studio.current_folder = f"apple_photos://{album_id}"
+                            studio.selected_index = 0 if new_docs else -1
+                        else:
+                            existing_ext = {d.external_id for d in studio.documents if d.external_id}
+                            for d in new_docs:
+                                if d.external_id not in existing_ext:
+                                    studio.documents.append(d)
+                                    existing_ext.add(d.external_id)
+                            if studio.selected_index < 0 and studio.documents:
+                                studio.selected_index = 0
+                    if not append:
+                        gc.collect()
+                    self._send_json({
+                        **studio.serialize(),
+                        "albumId": album_id,
+                        "albumTitle": album_title,
+                        "loadedCount": len(new_docs),
+                    })
+                    return
+
+                if path == "/api/apple-photos/hydrate":
+                    raw_items = payload.get("items") or []
+                    hydrated_cnt = 0
+                    temp_dirs = set()
+                    for entry in raw_items:
+                        doc_id = str(entry.get("docId", ""))
+                        aid = str(entry.get("assetId", ""))
+                        fpath = str(entry.get("path", ""))
+                        if fpath:
+                            parent = os.path.dirname(fpath)
+                            if "piccrop_aphotos_" in os.path.basename(parent):
+                                temp_dirs.add(parent)
+                        if not fpath or not os.path.isfile(fpath):
+                            continue
+                        with studio.lock:
+                            doc = studio.get_doc_by_id(doc_id) if doc_id else None
+                            if doc is None and aid:
+                                doc = next((d for d in studio.documents if d.external_id == aid), None)
+                        if doc is None:
+                            continue
+                        try:
+                            full_img = load_image(fpath)
+                            fsize = os.path.getsize(fpath)
+                            with studio.lock:
+                                doc.hydrate_from_image(full_img)
+                                doc.file_size = fsize
+                                studio.clear_thumb_cache(doc.doc_id)
+                            del full_img
+                            hydrated_cnt += 1
+                        except Exception:
+                            continue
+                    for td in temp_dirs:
+                        shutil.rmtree(td, ignore_errors=True)
+                    gc.collect()
+                    self._send_json({**studio.serialize(), "hydratedCount": hydrated_cnt})
+                    return
+
+                if path == "/api/apple-photos/import-paths":
+                    raw_items = payload.get("items") or []
+                    replace = bool(payload.get("replace", False))
+                    decoded_items = []
+                    errs: List[str] = []
+                    temp_dirs_to_clean = set()
+                    for entry in raw_items:
+                        fpath = str(entry.get("path", ""))
+                        fname = str(entry.get("filename") or os.path.basename(fpath) or "ApplePhoto.jpg")
+                        aid = str(entry.get("assetId") or "") or None
+                        if fpath:
+                            parent = os.path.dirname(fpath)
+                            if "piccrop_aphotos_" in os.path.basename(parent):
+                                temp_dirs_to_clean.add(parent)
+                        try:
+                            im = load_image(fpath)
+                            decoded_items.append((fname, im, aid))
+                        except Exception as exc:
+                            errs.append(f"{fname}: {exc}")
+
+                    loaded, _, add_errs = studio.add_external_images(
+                        decoded_items,
+                        source="apple_photos",
+                        replace=replace,
+                    )
+                    for td in temp_dirs_to_clean:
+                        shutil.rmtree(td, ignore_errors=True)
+                    gc.collect()
+                    msg = f"Đã mở {loaded} ảnh từ Apple Photos."
+                    if errs or add_errs:
+                        msg += f" ({len(errs) + len(add_errs)} lỗi)"
+                    self._send_json({**studio.serialize(msg), "loadedCount": loaded})
+                    return
+
+                if path == "/api/export-temp-images":
+                    target_ids = payload.get("targetIds") or []
+                    with studio.lock:
+                        if target_ids:
+                            id_set = {str(i) for i in target_ids}
+                            targets = [d for d in studio.documents if d.doc_id in id_set]
+                        else:
+                            cur = studio.current_doc()
+                            targets = [cur] if cur is not None else []
+                        quality = studio.save_quality
+
+                    if not targets:
+                        self._send_json({"error": "Chưa chọn ảnh nào để lưu vào Apple Photos."}, status=400)
+                        return
+
+                    out_dir = tempfile.mkdtemp(prefix="piccrop_ap_save_")
+                    out_paths: List[str] = []
+                    for idx, doc in enumerate(targets):
+                        with studio.lock:
+                            img_copy = doc.current
+                            disp = doc.display_name
+                        stem = os.path.splitext(disp)[0] or f"PicCrop_{idx + 1:02d}"
+                        ext = ".png" if img_copy.mode == "RGBA" else ".jpg"
+                        dst = os.path.join(out_dir, f"{idx + 1:02d}_{stem}{ext}")
+                        saved = save_image(img_copy, dst, quality=quality)
+                        del img_copy
+                        out_paths.append(saved)
+                    gc.collect()
+                    self._send_json({"paths": out_paths})
+                    return
+
+                if path == "/api/open-icloud-folder":
+                    ic_dir = studio._windows_icloud_dir()
+                    if not ic_dir:
+                        self._send_json({"error": "Không tìm thấy thư mục iCloud Photos trên máy Windows này."}, status=404)
+                        return
+                    paths = native_open_images_dialog(title="Chọn ảnh từ iCloud Photos", initial_dir=ic_dir)
+                    if not paths:
+                        self._send_json(studio.serialize())
+                        return
+                    loaded, _, errs = studio.add_paths(paths, replace=bool(payload.get("replace", False)))
+                    msg = f"Đã mở {loaded} ảnh từ iCloud Photos."
+                    if errs:
+                        msg += f" ({len(errs)} lỗi)"
+                    self._send_json(studio.serialize(msg))
                     return
 
                 if path == "/api/set-default-viewer":

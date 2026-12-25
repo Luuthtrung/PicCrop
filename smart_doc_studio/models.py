@@ -178,6 +178,10 @@ class ImageDocument:
     _pre_doc_ref: Optional[str] = None
     auto_tuned: bool = False
     _pre_tune_ref: Optional[str] = None
+    source: str = "local"  # "local" | "apple_photos" | "google_photos"
+    external_id: Optional[str] = None
+    hydrated: bool = True
+    file_size: Optional[int] = None
 
     @classmethod
     def from_file(
@@ -186,16 +190,20 @@ class ImageDocument:
         image: Image.Image,
         display_name: Optional[str] = None,
         store: Optional[SessionImageStore] = None,
+        source: str = "local",
+        external_id: Optional[str] = None,
+        hydrated: bool = True,
+        declared_size: Optional[Tuple[int, int]] = None,
     ) -> "ImageDocument":
         st = store or get_session_store()
-        rgb_img = image.convert("RGB")
-        size = rgb_img.size
+        stored_img = image.convert("RGBA") if image.mode == "RGBA" else image.convert("RGB")
+        size = declared_size if (declared_size and declared_size[0] > 0 and declared_size[1] > 0) else stored_img.size
         name = display_name or (os.path.basename(file_path) if file_path else "image.png")
         if file_path and os.path.isfile(file_path):
             # Không ghi bản sao đĩa & không giữ full bitmap trong RAM cho ảnh mới mở từ đĩa
             ref = st.register_external(file_path, img=None)
         else:
-            ref = st.put(rgb_img)
+            ref = st.put(stored_img)
         return cls(
             file_path=file_path,
             display_name=name,
@@ -203,6 +211,60 @@ class ImageDocument:
             _curr_ref=ref,
             _orig_size=size,
             _curr_size=size,
+            _store=st,
+            dirty=False,
+            source=source,
+            external_id=external_id,
+            hydrated=hydrated,
+            file_size=(os.path.getsize(file_path) if (file_path and os.path.isfile(file_path)) else None),
+        )
+
+    def hydrate_from_image(self, full_image: Image.Image) -> None:
+        """Thay thế bản xem trước nhẹ bằng ảnh gốc độ phân giải đầy đủ khi người dùng xem lớn/chỉnh sửa."""
+        stored = full_image.convert("RGBA") if full_image.mode == "RGBA" else full_image.convert("RGB")
+        old_refs = list(self._referenced_refs())
+        ref = self._store.put(stored)
+        self._orig_ref = ref
+        self._curr_ref = ref
+        self._orig_size = stored.size
+        self._curr_size = stored.size
+        self.undo_stack.clear()
+        self.redo_stack.clear()
+        self.hydrated = True
+        self.version += 1
+        for r in old_refs:
+            if r != ref:
+                self._store.release(r)
+
+    @classmethod
+    def from_disk_path_lazy(
+        cls,
+        file_path: str,
+        display_name: Optional[str] = None,
+        store: Optional[SessionImageStore] = None,
+    ) -> "ImageDocument":
+        """Duyệt thư mục cực nhanh kiểu Finder: chỉ đọc header ảnh nhẹ, không giải mã pixel (0 MB RAM)."""
+        st = store or get_session_store()
+        w, h = 0, 0
+        try:
+            with Image.open(file_path) as im:
+                exif = im.getexif()
+                orient = exif.get(274, 1) if exif else 1
+                w, h = im.size
+                if orient in (5, 6, 7, 8):
+                    w, h = h, w
+        except Exception:
+            # Định dạng cần sips (.heic/.heif khi chưa có pillow-heif): giải mã lười khi hiển thị/sửa
+            w, h = 0, 0
+        ref = st.register_external(file_path, img=None)
+        name = display_name or os.path.basename(file_path)
+        return cls(
+            file_path=file_path,
+            display_name=name,
+            _orig_ref=ref,
+            _curr_ref=ref,
+            _orig_size=(w, h),
+            _curr_size=(w, h),
             _store=st,
             dirty=False,
         )
@@ -214,15 +276,22 @@ class ImageDocument:
         display_name: Optional[str] = None,
         store: Optional[SessionImageStore] = None,
     ) -> "ImageDocument":
-        """Mở siêu nhẹ từ đường dẫn đĩa: chỉ đọc kích thước EXIF, không giữ pixel toàn phần trong RAM."""
+        """Mở siêu nhẹ từ đường dẫn đĩa: chỉ đọc kích thước EXIF (hỗ trợ cả HEIC iPhone)."""
         st = store or get_session_store()
-        with Image.open(file_path) as im:
-            exif = im.getexif()
-            orient = exif.get(274, 1) if exif else 1
-            w, h = im.size
-            if orient in (5, 6, 7, 8):
-                w, h = h, w
-        ref = st.register_external(file_path, img=None)
+        try:
+            with Image.open(file_path) as im:
+                exif = im.getexif()
+                orient = exif.get(274, 1) if exif else 1
+                w, h = im.size
+                if orient in (5, 6, 7, 8):
+                    w, h = h, w
+            ref = st.register_external(file_path, img=None)
+        except Exception:
+            from .processor import load_image
+
+            loaded = load_image(file_path)
+            w, h = loaded.size
+            ref = st.register_external(file_path, img=loaded)
         name = display_name or os.path.basename(file_path)
         return cls(
             file_path=file_path,
@@ -454,6 +523,16 @@ class ImageDocument:
         w, h = self._curr_size
         return f"{w} × {h}"
 
+    def current_file_size(self) -> Optional[int]:
+        if self.file_path and os.path.isfile(self.file_path):
+            try:
+                return int(os.path.getsize(self.file_path))
+            except OSError:
+                pass
+        if self.file_size is not None and self.file_size >= 0:
+            return int(self.file_size)
+        return None
+
     def to_meta(self, index: int) -> dict:
         ow, oh = self._orig_size
         cw, ch = self._curr_size
@@ -462,6 +541,7 @@ class ImageDocument:
             "index": index,
             "name": self.display_name,
             "filePath": self.file_path,
+            "fileSize": self.current_file_size(),
             "width": cw,
             "height": ch,
             "origWidth": ow,
@@ -474,4 +554,7 @@ class ImageDocument:
             "activeDocMode": self.active_doc_mode,
             "autoTuned": self.auto_tuned,
             "detectedQuad": self.detected_quad,
+            "source": self.source,
+            "externalId": self.external_id,
+            "hydrated": self.hydrated,
         }

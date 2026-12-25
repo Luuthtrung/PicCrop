@@ -2,6 +2,7 @@ import AppKit
 import CoreServices
 import Foundation
 import PDFKit
+import Photos
 import UniformTypeIdentifiers
 import WebKit
 
@@ -43,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     private var pendingOpenPaths: [String] = []
     private var activePrintDoc: PDFDocument?
     private var activePrintTempPath: String?
+    private var inspectorStartupMenuItem: NSMenuItem?
 
     init(url: URL?) {
         self.targetURL = url
@@ -452,6 +454,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             case "setTheme":
                 let theme = (body["theme"] as? String) ?? "light"
                 self.window.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
+            case "syncStartupPrefs":
+                if let showInspector = body["inspectorVisibleOnOpen"] as? Bool {
+                    self.inspectorStartupMenuItem?.state = showInspector ? .on : .off
+                }
             case "startDrag":
                 if let event = NSApp.currentEvent {
                     self.window.performDrag(with: event)
@@ -471,6 +477,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
                     let orientation = (body["orientation"] as? String) ?? "portrait"
                     self.presentNativePrintPdf(pdfPath: pdfPath, pageSize: pageSize, orientation: orientation)
                 }
+            case "applePhotosRequestAlbums":
+                self.applePhotosRequestAlbums()
+            case "applePhotosFetchAssets":
+                let albumId = (body["albumId"] as? String) ?? "all"
+                let offset = (body["offset"] as? Int) ?? 0
+                let limit = (body["limit"] as? Int) ?? 60
+                self.applePhotosFetchAssets(albumId: albumId, offset: offset, limit: limit)
+            case "applePhotosImportAssets":
+                let assetIds = (body["assetIds"] as? [String]) ?? []
+                let replace = (body["replace"] as? Bool) ?? false
+                self.applePhotosImportAssets(assetIds: assetIds, replace: replace)
+            case "applePhotosHydrateAssets":
+                let reqItems = (body["items"] as? [[String: Any]]) ?? []
+                self.applePhotosHydrateAssets(items: reqItems)
+            case "applePhotosSaveImages":
+                let paths = (body["paths"] as? [String]) ?? []
+                self.applePhotosSaveImages(paths: paths)
+            case "applePhotosToggleFavorite":
+                if let assetId = body["assetId"] as? String {
+                    let fav = (body["isFavorite"] as? Bool) ?? true
+                    self.applePhotosToggleFavorite(assetId: assetId, isFavorite: fav)
+                }
+            case "applePhotosDeleteAssets":
+                let assetIds = (body["assetIds"] as? [String]) ?? []
+                self.applePhotosDeleteAssets(assetIds: assetIds)
             default:
                 break
             }
@@ -610,6 +641,359 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         webView?.evaluateJavaScript("window.__onNativePrintDone?.(\(okStr));", completionHandler: nil)
     }
 
+    // MARK: - Tích hợp Apple Photos (PhotoKit native trên macOS)
+
+    private func sendJSCallback(_ fnName: String, payload: Any) {
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let jsonStr = String(data: data, encoding: .utf8) else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.webView?.evaluateJavaScript("window.\(fnName)?.(\(jsonStr));", completionHandler: nil)
+        }
+    }
+
+    private func applePhotosRequestAlbums() {
+        let handler: (PHAuthorizationStatus) -> Void = { [weak self] status in
+            guard let self = self else { return }
+            let authorized = (status == .authorized || status == .limited)
+            if !authorized {
+                self.sendJSCallback("__onApplePhotosAlbums", payload: [
+                    "authorized": false,
+                    "error": "Chưa được cấp quyền truy cập Apple Photos. Hãy vào Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Ảnh và bật PicCrop.",
+                    "albums": []
+                ])
+                return
+            }
+
+            DispatchQueue.global(qos: .userInitiated).async {
+                let imgOpts = PHFetchOptions()
+                imgOpts.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+
+                var albums: [[String: Any]] = []
+                let allCount = PHAsset.fetchAssets(with: .image, options: nil).count
+                albums.append(["id": "all", "title": "Tất cả ảnh", "count": allCount, "kind": "smart"])
+
+                let smartSpecs: [(String, String, PHAssetCollectionSubtype)] = [
+                    ("favorites", "Yêu thích", .smartAlbumFavorites),
+                    ("recents", "Gần đây", .smartAlbumRecentlyAdded),
+                    ("screenshots", "Ảnh chụp màn hình", .smartAlbumScreenshots),
+                ]
+                for (aid, label, subtype) in smartSpecs {
+                    let cols = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: subtype, options: nil)
+                    if let col = cols.firstObject {
+                        let cnt = PHAsset.fetchAssets(in: col, options: imgOpts).count
+                        if cnt > 0 {
+                            albums.append(["id": aid, "title": label, "count": cnt, "kind": "smart"])
+                        }
+                    }
+                }
+
+                let userCols = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
+                userCols.enumerateObjects { col, _, _ in
+                    let cnt = PHAsset.fetchAssets(in: col, options: imgOpts).count
+                    if cnt > 0 {
+                        albums.append([
+                            "id": col.localIdentifier,
+                            "title": col.localizedTitle ?? "Album",
+                            "count": cnt,
+                            "kind": "user"
+                        ])
+                    }
+                }
+
+                self.sendJSCallback("__onApplePhotosAlbums", payload: [
+                    "authorized": true,
+                    "albums": albums
+                ])
+            }
+        }
+
+        if #available(macOS 11.0, *) {
+            PHPhotoLibrary.requestAuthorization(for: .readWrite, handler: handler)
+        } else {
+            PHPhotoLibrary.requestAuthorization(handler)
+        }
+    }
+
+    private func fetchAssetsResult(for albumId: String) -> PHFetchResult<PHAsset> {
+        let opts = PHFetchOptions()
+        opts.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+        opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+
+        if albumId == "all" {
+            return PHAsset.fetchAssets(with: .image, options: opts)
+        }
+        let smartMap: [String: PHAssetCollectionSubtype] = [
+            "favorites": .smartAlbumFavorites,
+            "recents": .smartAlbumRecentlyAdded,
+            "screenshots": .smartAlbumScreenshots,
+        ]
+        if let subtype = smartMap[albumId] {
+            let cols = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: subtype, options: nil)
+            if let col = cols.firstObject {
+                return PHAsset.fetchAssets(in: col, options: opts)
+            }
+            return PHAsset.fetchAssets(withLocalIdentifiers: [], options: opts)
+        }
+
+        let cols = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [albumId], options: nil)
+        if let col = cols.firstObject {
+            return PHAsset.fetchAssets(in: col, options: opts)
+        }
+        return PHAsset.fetchAssets(with: .image, options: opts)
+    }
+
+    private func applePhotosFetchAssets(albumId: String, offset: Int, limit: Int) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            let fetchRes = self.fetchAssetsResult(for: albumId)
+            let total = fetchRes.count
+            let start = max(0, min(offset, total))
+            let end = max(start, min(start + max(1, min(limit, 100)), total))
+
+            let imgMgr = PHImageManager.default()
+            let reqOpts = PHImageRequestOptions()
+            reqOpts.deliveryMode = .highQualityFormat
+            reqOpts.resizeMode = .fast
+            reqOpts.isSynchronous = true
+            reqOpts.isNetworkAccessAllowed = true
+
+            let fmt = DateFormatter()
+            fmt.dateFormat = "dd/MM/yyyy HH:mm"
+
+            var items: [[String: Any]] = []
+            for idx in start..<end {
+                let asset = fetchRes.object(at: idx)
+                let resources = PHAssetResource.assetResources(for: asset)
+                let fname = resources.first?.originalFilename ?? "Photo_\(idx + 1).jpg"
+                let fsize = (resources.first?.value(forKey: "fileSize") as? NSNumber)?.int64Value ?? 0
+                var dataUrl = ""
+
+                imgMgr.requestImage(
+                    for: asset,
+                    targetSize: CGSize(width: 260, height: 260),
+                    contentMode: .aspectFit,
+                    options: reqOpts
+                ) { image, _ in
+                    guard let nsImg = image,
+                          let tiff = nsImg.tiffRepresentation,
+                          let rep = NSBitmapImageRep(data: tiff),
+                          let jpg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.78]) else {
+                        return
+                    }
+                    dataUrl = "data:image/jpeg;base64,\(jpg.base64EncodedString())"
+                }
+
+                items.append([
+                    "id": asset.localIdentifier,
+                    "filename": fname,
+                    "fileSize": fsize,
+                    "width": asset.pixelWidth,
+                    "height": asset.pixelHeight,
+                    "isFavorite": asset.isFavorite,
+                    "createdAt": asset.creationDate.map { fmt.string(from: $0) } ?? "",
+                    "thumbDataUrl": dataUrl,
+                ])
+            }
+
+            self.sendJSCallback("__onApplePhotosAssets", payload: [
+                "albumId": albumId,
+                "total": total,
+                "offset": start,
+                "assets": items,
+            ])
+        }
+    }
+
+    private func applePhotosImportAssets(assetIds: [String], replace: Bool) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            let fetchRes = PHAsset.fetchAssets(withLocalIdentifiers: assetIds, options: nil)
+            var assetMap: [String: PHAsset] = [:]
+            fetchRes.enumerateObjects { a, _, _ in
+                assetMap[a.localIdentifier] = a
+            }
+
+            let tempDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+                .appendingPathComponent("piccrop_aphotos_\(UUID().uuidString.prefix(8))", isDirectory: true)
+            try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+            let imgMgr = PHImageManager.default()
+            let reqOpts = PHImageRequestOptions()
+            reqOpts.deliveryMode = .highQualityFormat
+            reqOpts.version = .current
+            reqOpts.isSynchronous = true
+            reqOpts.isNetworkAccessAllowed = true
+
+            var imported: [[String: Any]] = []
+            for (idx, aid) in assetIds.enumerated() {
+                guard let asset = assetMap[aid] else { continue }
+                let resources = PHAssetResource.assetResources(for: asset)
+                let origName = resources.first?.originalFilename ?? "ApplePhoto_\(idx + 1).jpg"
+                var exportedPath: String? = nil
+
+                imgMgr.requestImageDataAndOrientation(for: asset, options: reqOpts) { data, dataUTI, _, _ in
+                    guard let raw = data else { return }
+                    var ext = (origName as NSString).pathExtension
+                    if ext.isEmpty, let uti = dataUTI, let ut = UTType(uti), let pref = ut.preferredFilenameExtension {
+                        ext = pref
+                    }
+                    if ext.isEmpty { ext = "jpg" }
+                    let dst = tempDir.appendingPathComponent("\(idx + 1)_\(UUID().uuidString.prefix(6)).\(ext)")
+                    if (try? raw.write(to: dst)) != nil {
+                        exportedPath = dst.path
+                    }
+                }
+
+                if let p = exportedPath {
+                    imported.append([
+                        "path": p,
+                        "assetId": aid,
+                        "filename": origName,
+                    ])
+                }
+            }
+
+            self.sendJSCallback("__onApplePhotosImported", payload: [
+                "items": imported,
+                "replace": replace,
+            ])
+        }
+    }
+
+    private func applePhotosHydrateAssets(items: [[String: Any]]) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            let assetIds = items.compactMap { $0["assetId"] as? String }
+            let fetchRes = PHAsset.fetchAssets(withLocalIdentifiers: assetIds, options: nil)
+            var assetMap: [String: PHAsset] = [:]
+            fetchRes.enumerateObjects { a, _, _ in
+                assetMap[a.localIdentifier] = a
+            }
+
+            let tempDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+                .appendingPathComponent("piccrop_aphotos_\(UUID().uuidString.prefix(8))", isDirectory: true)
+            try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+            let imgMgr = PHImageManager.default()
+            let reqOpts = PHImageRequestOptions()
+            reqOpts.deliveryMode = .highQualityFormat
+            reqOpts.version = .current
+            reqOpts.isSynchronous = true
+            reqOpts.isNetworkAccessAllowed = true
+
+            var outItems: [[String: Any]] = []
+            for (idx, entry) in items.enumerated() {
+                guard let aid = entry["assetId"] as? String,
+                      let asset = assetMap[aid] else { continue }
+                let docId = (entry["docId"] as? String) ?? ""
+                let resources = PHAssetResource.assetResources(for: asset)
+                let origName = resources.first?.originalFilename ?? "ApplePhoto_\(idx + 1).jpg"
+                var exportedPath: String? = nil
+
+                imgMgr.requestImageDataAndOrientation(for: asset, options: reqOpts) { data, dataUTI, _, _ in
+                    guard let raw = data else { return }
+                    var ext = (origName as NSString).pathExtension
+                    if ext.isEmpty, let uti = dataUTI, let ut = UTType(uti), let pref = ut.preferredFilenameExtension {
+                        ext = pref
+                    }
+                    if ext.isEmpty { ext = "jpg" }
+                    let dst = tempDir.appendingPathComponent("\(idx + 1)_\(UUID().uuidString.prefix(6)).\(ext)")
+                    if (try? raw.write(to: dst)) != nil {
+                        exportedPath = dst.path
+                    }
+                }
+
+                if let p = exportedPath {
+                    outItems.append([
+                        "docId": docId,
+                        "assetId": aid,
+                        "path": p,
+                        "filename": origName,
+                    ])
+                }
+            }
+
+            self.sendJSCallback("__onApplePhotosHydrated", payload: [
+                "items": outItems,
+            ])
+        }
+    }
+
+    private func applePhotosSaveImages(paths: [String]) {
+        let validPaths = paths.filter { FileManager.default.fileExists(atPath: $0) }
+        guard !validPaths.isEmpty else {
+            sendJSCallback("__onApplePhotosSaved", payload: ["savedCount": 0, "error": "Không có ảnh hợp lệ để lưu vào Apple Photos."])
+            return
+        }
+
+        let performSave: () -> Void = { [weak self] in
+            guard let self = self else { return }
+            PHPhotoLibrary.shared().performChanges({
+                for p in validPaths {
+                    let url = URL(fileURLWithPath: p)
+                    PHAssetCreationRequest.creationRequestForAssetFromImage(atFileURL: url)
+                }
+            }, completionHandler: { success, error in
+                for p in validPaths {
+                    try? FileManager.default.removeItem(atPath: p)
+                }
+                if success {
+                    self.sendJSCallback("__onApplePhotosSaved", payload: ["savedCount": validPaths.count])
+                } else {
+                    let msg = error?.localizedDescription ?? "Không thể lưu ảnh vào Apple Photos."
+                    self.sendJSCallback("__onApplePhotosSaved", payload: ["savedCount": 0, "error": msg])
+                }
+            })
+        }
+
+        if #available(macOS 11.0, *) {
+            PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+                if status == .authorized || status == .limited {
+                    performSave()
+                } else {
+                    self.sendJSCallback("__onApplePhotosSaved", payload: [
+                        "savedCount": 0,
+                        "error": "Chưa được cấp quyền lưu ảnh vào Apple Photos (Cài đặt hệ thống → Quyền riêng tư → Ảnh)."
+                    ])
+                }
+            }
+        } else {
+            performSave()
+        }
+    }
+
+    private func applePhotosToggleFavorite(assetId: String, isFavorite: Bool) {
+        let res = PHAsset.fetchAssets(withLocalIdentifiers: [assetId], options: nil)
+        guard let asset = res.firstObject else { return }
+        PHPhotoLibrary.shared().performChanges({
+            let req = PHAssetChangeRequest(for: asset)
+            req.isFavorite = isFavorite
+        }, completionHandler: { [weak self] success, error in
+            self?.sendJSCallback("__onApplePhotosMutated", payload: [
+                "action": "favorite",
+                "assetId": assetId,
+                "isFavorite": isFavorite,
+                "success": success,
+                "error": error?.localizedDescription ?? ""
+            ])
+        })
+    }
+
+    private func applePhotosDeleteAssets(assetIds: [String]) {
+        let res = PHAsset.fetchAssets(withLocalIdentifiers: assetIds, options: nil)
+        guard res.count > 0 else { return }
+        PHPhotoLibrary.shared().performChanges({
+            PHAssetChangeRequest.deleteAssets(res)
+        }, completionHandler: { [weak self] success, error in
+            self?.sendJSCallback("__onApplePhotosMutated", payload: [
+                "action": "delete",
+                "assetIds": assetIds,
+                "success": success,
+                "error": error?.localizedDescription ?? ""
+            ])
+        })
+    }
+
     // MARK: - Mở file ảnh trực tiếp từ Finder / Kéo vào Dock / Trình xem ảnh mặc định
 
     func application(_ sender: NSApplication, openFile filename: String) -> Bool {
@@ -692,10 +1076,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         fileMenu.addItem(withTitle: "Mở ảnh…", action: #selector(menuOpen), keyEquivalent: "o")
         let addItem = fileMenu.addItem(withTitle: "Thêm ảnh vào danh sách…", action: #selector(menuAdd), keyEquivalent: "O")
         addItem.keyEquivalentModifierMask = [.command, .shift]
+        fileMenu.addItem(withTitle: "Apple Photos…", action: #selector(menuApplePhotos), keyEquivalent: "")
+        fileMenu.addItem(withTitle: "Đặt thư mục mặc định khi mở…", action: #selector(menuPickDefaultFolder), keyEquivalent: "")
         fileMenu.addItem(NSMenuItem.separator())
         fileMenu.addItem(withTitle: "Save", action: #selector(menuSave), keyEquivalent: "s")
         let saveAs = fileMenu.addItem(withTitle: "Save As…", action: #selector(menuSaveAs), keyEquivalent: "S")
         saveAs.keyEquivalentModifierMask = [.command, .shift]
+        fileMenu.addItem(withTitle: "Lưu vào Apple Photos…", action: #selector(menuSaveToApplePhotos), keyEquivalent: "")
         fileMenu.addItem(withTitle: "Đổi tên file ảnh… (F2)", action: #selector(menuRename), keyEquivalent: "r")
         fileMenu.addItem(withTitle: "Chuyển vào Thùng rác…", action: #selector(menuDeleteFromComputer), keyEquivalent: "\u{8}")
         fileMenu.addItem(NSMenuItem.separator())
@@ -731,6 +1118,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         mainMenu.addItem(viewMenuItem)
         let viewMenu = NSMenu(title: "Hiển thị")
         viewMenu.addItem(withTitle: "Ẩn/Hiện thanh công cụ bên phải", action: #selector(menuToggleInspector), keyEquivalent: "\\")
+        let inspStartItem = NSMenuItem(
+            title: "Hiện thanh công cụ bên phải khi mở ứng dụng",
+            action: #selector(menuToggleInspectorOnOpen),
+            keyEquivalent: ""
+        )
+        inspStartItem.state = .on
+        viewMenu.addItem(inspStartItem)
+        self.inspectorStartupMenuItem = inspStartItem
         viewMenu.addItem(NSMenuItem.separator())
         viewMenu.addItem(withTitle: "Đổi giao diện Sáng / Tối", action: #selector(menuToggleTheme), keyEquivalent: "d")
         viewMenuItem.submenu = viewMenu
@@ -800,7 +1195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         let alert = NSAlert()
         alert.messageText = "PicCrop"
         alert.informativeText = """
-        Ứng dụng desktop Crop ảnh tự động, chỉnh 4 góc có kính lúp, tối ưu tài liệu và ghép ảnh / in trực tiếp hoặc lưu PDF bố cục 1, 2, 4, 6 ảnh/trang.
+        Ứng dụng Crop ảnh tự động
 
         Tác giả: Lưu Thành Trung
         Email: trunglt@co-opbank.vn
@@ -812,8 +1207,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
 
     @objc private func menuOpen() { triggerJS("window.__openFiles?.(true);") }
     @objc private func menuAdd() { triggerJS("window.__openFiles?.(false);") }
+    @objc private func menuApplePhotos() { triggerJS("window.__openApplePhotos?.();") }
+    @objc private func menuPickDefaultFolder() { triggerJS("window.__pickDefaultStartupFolder?.();") }
     @objc private func menuSave() { triggerJS("document.getElementById('btnSave')?.click();") }
     @objc private func menuSaveAs() { triggerJS("document.getElementById('btnSaveAs')?.click();") }
+    @objc private func menuSaveToApplePhotos() { triggerJS("window.__saveToApplePhotos?.();") }
     @objc private func menuRename() { triggerJS("window.__openRenameCurrent?.();") }
     @objc private func menuDeleteFromComputer() { triggerJS("window.__deleteFromComputer?.();") }
     @objc private func menuExportPdf() { triggerJS("window.__openExportPdf?.();") }
@@ -826,6 +1224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     @objc private func menuRemoveBg() { triggerJS("document.getElementById('btnRemoveBg')?.click();") }
     @objc private func menuResetDefaults() { triggerJS("window.__resetAppDefaults?.();") }
     @objc private func menuToggleInspector() { triggerJS("document.getElementById('btnToggleInspector')?.click();") }
+    @objc private func menuToggleInspectorOnOpen() { triggerJS("window.__toggleInspectorOnOpen?.();") }
     @objc private func menuToggleTheme() { triggerJS("document.getElementById('btnTheme')?.click();") }
 
     // MARK: - Custom Native macOS Squircle Dock Icon

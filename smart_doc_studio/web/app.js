@@ -8,12 +8,23 @@
     version: "1.0.0",
     author: "Lưu Thành Trung",
     email: "trunglt@co-opbank.vn",
+    hasWindowsICloudPhotos: false,
+    windowsICloudPhotosDir: null,
+    currentFolder: null,
+    folderSidebarCollapsed: false,
     documents: [],
     selectedIndex: -1,
-    settings: { autoCropOnOpen: false, cropTolerance: 24, saveQuality: 100 },
+    settings: {
+      autoCropOnOpen: false,
+      cropTolerance: 24,
+      saveQuality: 100,
+      defaultFolder: null,
+      defaultFolderLabel: "",
+      inspectorVisibleOnOpen: true,
+    },
     mode: "edit", // "edit" | "pdf"
     viewMode: "grid", // "grid" | "single"
-    gridTileSize: 230,
+    gridTileSize: 190,
     checkedIds: new Set(),
     lastCheckedIdx: -1,
     pdfEmptyExplicit: false,
@@ -62,9 +73,23 @@
     winMenuBar: $("winMenuBar"),
     winMenuDropdown: $("winMenuDropdown"),
     rightInspector: $("rightInspector"),
+    btnToggleFolderSidebar: $("btnToggleFolderSidebar"),
     btnToggleInspector: $("btnToggleInspector"),
+    folderSidebar: $("folderSidebar"),
+    folderTreeBody: $("folderTreeBody"),
+    btnRefreshFolder: $("btnRefreshFolder"),
+    btnPickBrowseFolder: $("btnPickBrowseFolder"),
+    folderBar: $("folderBar"),
+    folderBreadcrumb: $("folderBreadcrumb"),
+    btnSetDefaultFolder: $("btnSetDefaultFolder"),
+    folderCountBadge: $("folderCountBadge"),
+    folderEmptyNotice: $("folderEmptyNotice"),
+    gridLoadMoreWrap: $("gridLoadMoreWrap"),
+    btnGridLoadMore: $("btnGridLoadMore"),
     btnTheme: $("btnTheme"),
     btnEmptyOpen: $("btnEmptyOpen"),
+    btnEmptyApplePhotos: $("btnEmptyApplePhotos"),
+    lnkGridApplePhotos: $("lnkGridApplePhotos"),
     btnUndo: $("btnUndo"),
     btnRedo: $("btnRedo"),
     btnCompare: $("btnCompare"),
@@ -181,6 +206,18 @@
     aboutEmail: $("aboutEmail"),
     btnCloseAbout: $("btnCloseAbout"),
     btnOkAbout: $("btnOkAbout"),
+    applePhotosModalBackdrop: $("applePhotosModalBackdrop"),
+    applePhotosSub: $("applePhotosSub"),
+    appleAlbumsList: $("appleAlbumsList"),
+    applePhotosStatus: $("applePhotosStatus"),
+    applePhotosGrid: $("applePhotosGrid"),
+    applePhotosMoreWrap: $("applePhotosMoreWrap"),
+    btnApplePhotosMore: $("btnApplePhotosMore"),
+    btnCloseApplePhotos: $("btnCloseApplePhotos"),
+    btnCancelApplePhotos: $("btnCancelApplePhotos"),
+    btnAppleDeleteAssets: $("btnAppleDeleteAssets"),
+    btnAppleAddSelected: $("btnAppleAddSelected"),
+    btnAppleOpenSelected: $("btnAppleOpenSelected"),
     printFrame: $("printFrame"),
     toast: $("toast"),
     busyPill: $("busyPill"),
@@ -384,22 +421,18 @@
         shortcut: state.platform === "darwin" ? "⇧⌘S" : "Ctrl+Shift+S",
         action: () => handleSaveAs(),
       },
+      ...(window.webkit?.messageHandlers?.nativeBridge
+        ? [
+            {
+              label: `Lưu vào Apple Photos${suffix}`,
+              action: () => saveTargetsToApplePhotos(),
+            },
+          ]
+        : []),
       { sep: true },
       {
-        label: multiTarget ? `Gỡ ${state.checkedIds.size} ảnh khỏi danh sách` : "Gỡ ảnh khỏi danh sách",
-        shortcut: "Del",
-        action: async () => {
-          if (multiTarget) {
-            await deleteCheckedDocs();
-          } else {
-            const data = await api("/api/remove", { index: idx });
-            applyServerState(data, true);
-          }
-        },
-      },
-      {
         label: multiTarget ? `Chuyển ${state.checkedIds.size} ảnh vào Thùng rác…` : "Chuyển vào Thùng rác…",
-        shortcut: "⌘⌫",
+        shortcut: "Del",
         danger: true,
         action: () => {
           const targetDocs = multiTarget
@@ -615,10 +648,14 @@
       autoCropOnOpen: false,
       cropTolerance: 24,
       saveQuality: 100,
+      defaultFolder: "",
+      defaultFolderLabel: "",
+      inspectorVisibleOnOpen: true,
     });
+    syncStartupPrefsToNative(true);
 
     // Đặt lại trạng thái hiển thị, PDF & giao diện phía client
-    state.gridTileSize = 230;
+    state.gridTileSize = 190;
     state.zoom = 1;
     state.panX = 0;
     state.panY = 0;
@@ -689,6 +726,16 @@
     if (data.version) state.version = data.version;
     if (data.author) state.author = data.author;
     if (data.email) state.email = data.email;
+    if (typeof data.hasWindowsICloudPhotos === "boolean") {
+      state.hasWindowsICloudPhotos = data.hasWindowsICloudPhotos;
+    }
+    if ("windowsICloudPhotosDir" in data) {
+      state.windowsICloudPhotosDir = data.windowsICloudPhotosDir || null;
+    }
+    if ("currentFolder" in data) {
+      state.currentFolder = data.currentFolder || null;
+    }
+    syncCloudButtonsVisibility();
     state.documents = data.documents;
     state.selectedIndex = data.selectedIndex;
     const validIds = new Set(state.documents.map((d) => d.id));
@@ -854,6 +901,18 @@
     renderStatusBar();
   }
 
+  function formatFileSize(bytes) {
+    if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return "";
+    if (bytes < 1024) return `${Math.round(bytes)} B`;
+    if (bytes < 1024 * 1024) {
+      const kb = bytes / 1024;
+      return `${kb >= 100 ? Math.round(kb) : kb.toFixed(1)} KB`;
+    }
+    const mb = bytes / (1024 * 1024);
+    if (mb < 1024) return `${mb >= 10 ? mb.toFixed(1) : mb.toFixed(2)} MB`;
+    return `${(mb / 1024).toFixed(2)} GB`;
+  }
+
   function renderStatusBar() {
     const doc = currentDoc();
     if (!doc) {
@@ -864,17 +923,16 @@
       return;
     }
 
-    if (doc.filePath) {
-      el.statusPath.textContent = doc.filePath;
-      el.statusPathWrap.classList.add("copyable");
-      el.statusPathWrap.title = `${doc.filePath}\n(Nhấp để sao chép đường dẫn)`;
-    } else {
-      el.statusPath.textContent = `${doc.name} (chưa có file gốc trên ổ đĩa)`;
-      el.statusPathWrap.classList.remove("copyable");
-      el.statusPathWrap.title = doc.name;
-    }
+    el.statusPath.textContent = doc.name || "Không rõ tên";
+    el.statusPathWrap.classList.remove("copyable");
+    el.statusPathWrap.title = doc.name || "";
 
-    const parts = [`${doc.width} × ${doc.height} px`];
+    const parts = [];
+    const sizeText = formatFileSize(doc.fileSize);
+    if (sizeText) parts.push(sizeText);
+    if (doc.width > 0 && doc.height > 0) {
+      parts.push(`${doc.width} × ${doc.height} px`);
+    }
     if (doc.dirty) parts.push("Đã chỉnh sửa");
     if (state.viewMode === "grid" && state.checkedIds.size > 1) {
       parts.push(`Đang chọn ${state.checkedIds.size} ảnh`);
@@ -952,16 +1010,26 @@
     }
     if (!targets.length) return;
 
+    // Ảnh trong thư viện Apple Photos trên macOS -> chuyển vào mục Đã xóa gần đây (PhotoKit tự hỏi xác nhận hệ thống)
+    const appleTargets = targets.filter((d) => d.source === "apple_photos" && d.externalId);
+    if (appleTargets.length === targets.length && hasNativeApplePhotos()) {
+      window.webkit.messageHandlers.nativeBridge.postMessage({
+        action: "applePhotosDeleteAssets",
+        assetIds: appleTargets.map((d) => d.externalId),
+      });
+      return;
+    }
+
     const withDisk = targets.filter((d) => !!d.filePath);
-    const title = targets.length > 1 ? `Chuyển ${targets.length} ảnh vào Thùng rác?` : "Chuyển vào Thùng rác?";
+    const title = targets.length > 1 ? `Chuyển ${targets.length} file vào Thùng rác?` : "Chuyển file vào Thùng rác?";
     const msg =
       targets.length === 1
         ? withDisk.length
-          ? `File gốc "${targets[0].name}" sẽ được chuyển vào Thùng rác (có thể khôi phục lại nếu cần). Tiếp tục?`
-          : `Ảnh "${targets[0].name}" chưa có file gốc trên ổ đĩa, chỉ gỡ khỏi danh sách hiện tại. Tiếp tục?`
+          ? `File "${targets[0].name}" sẽ được chuyển vào Thùng rác (bạn vẫn có thể khôi phục lại trong Thùng rác). Tiếp tục?`
+          : `Ảnh "${targets[0].name}" chưa có file gốc trên ổ đĩa, chỉ gỡ khỏi phiên hiện tại. Tiếp tục?`
         : withDisk.length
-          ? `${withDisk.length} file gốc đã chọn sẽ được chuyển vào Thùng rác (có thể khôi phục lại nếu cần). Tiếp tục?`
-          : `${targets.length} ảnh đã chọn chưa có file gốc trên ổ đĩa, chỉ gỡ khỏi danh sách. Tiếp tục?`;
+          ? `${withDisk.length} file ảnh đã chọn sẽ được chuyển vào Thùng rác (bạn vẫn có thể khôi phục lại trong Thùng rác). Tiếp tục?`
+          : `${targets.length} ảnh đã chọn chưa có file gốc trên ổ đĩa, chỉ gỡ khỏi phiên hiện tại. Tiếp tục?`;
 
     const confirmed = await showConfirmModal(title, msg, "Đưa vào Thùng rác", true);
     if (!confirmed) return;
@@ -1015,25 +1083,30 @@
       card.dataset.docId = doc.id;
       card.dataset.idx = String(idx);
       card.draggable = true;
+      card.title = `${doc.name}${doc.width && doc.height ? ` (${doc.width}×${doc.height})` : ""}`;
+      const rawAr = doc.width > 0 && doc.height > 0 ? doc.width / doc.height : 1.3333;
+      const clampedAr = Math.max(0.45, Math.min(2.4, rawAr));
+      card.style.setProperty("--ar", clampedAr.toFixed(4));
       card.innerHTML = `
         <div class="photo-thumb-box">
-          <img class="photo-thumb-img" src="/api/image/${doc.id}/current?v=${doc.version}&max=420" alt="" draggable="false" loading="lazy" decoding="async" />
-          <span class="card-index-badge">${idx + 1}</span>
-          <div class="card-hover-actions">
-            ${idx > 0 ? '<button class="card-mini-btn act-prev" title="Đưa sang trái">‹</button>' : ""}
-            ${idx < state.documents.length - 1 ? '<button class="card-mini-btn act-next" title="Đưa sang phải">›</button>' : ""}
-            <button class="card-mini-btn del act-del" title="Xóa ảnh">✕</button>
-          </div>
-        </div>
-        <div class="photo-card-meta">
-          <span class="photo-card-title" title="${escapeHtml(doc.name)}">${escapeHtml(doc.name)}${doc.dirty ? " •" : ""}</span>
-          <span class="photo-card-dims">${doc.width}×${doc.height}</span>
+          <img class="photo-thumb-img" src="/api/image/${doc.id}/current?v=${doc.version}&max=480" alt="" draggable="false" loading="lazy" decoding="async" />
+          ${doc.dirty ? '<span class="photo-dirty-dot" title="Đã chỉnh sửa chưa lưu"></span>' : ""}
         </div>
       `;
+      if (!doc.width || !doc.height) {
+        const thumbImg = card.querySelector(".photo-thumb-img");
+        if (thumbImg) {
+          thumbImg.addEventListener("load", () => {
+            if (thumbImg.naturalWidth > 0 && thumbImg.naturalHeight > 0) {
+              const natAr = Math.max(0.45, Math.min(2.4, thumbImg.naturalWidth / thumbImg.naturalHeight));
+              card.style.setProperty("--ar", natAr.toFixed(4));
+            }
+          });
+        }
+      }
 
       // Bấm vào cả hình để chọn kiểu Apple Photos (⌘/Ctrl+Bấm chọn thêm, Shift+Bấm chọn dải)
       card.addEventListener("click", async (e) => {
-        if (e.target.closest(".card-mini-btn")) return;
         e.stopPropagation();
 
         if (e.shiftKey) {
@@ -1066,14 +1139,13 @@
 
       card.addEventListener("dblclick", async (e) => {
         e.stopPropagation();
-        if (e.target.closest(".card-mini-btn")) return;
         state.checkedIds = new Set([doc.id]);
         state.lastCheckedIdx = idx;
         if (idx !== state.selectedIndex) {
           const data = await api("/api/select", { index: idx });
           applyServerState(data, false);
         }
-        enterSingleView();
+        enterSingleView(card);
       });
 
       // Nhấp chuột phải lên ảnh mở menu ngữ cảnh macOS (giữ nguyên nhóm đang chọn nếu ảnh nằm trong nhóm)
@@ -1092,31 +1164,6 @@
         }
         openImageContextMenu(e.clientX, e.clientY, state.documents[idx] || doc, idx);
       });
-
-      const btnPrev = card.querySelector(".act-prev");
-      if (btnPrev) {
-        btnPrev.onclick = async (e) => {
-          e.stopPropagation();
-          const data = await api("/api/reorder", { fromIndex: idx, toIndex: idx - 1 });
-          applyServerState(data, false);
-        };
-      }
-      const btnNext = card.querySelector(".act-next");
-      if (btnNext) {
-        btnNext.onclick = async (e) => {
-          e.stopPropagation();
-          const data = await api("/api/reorder", { fromIndex: idx, toIndex: idx + 1 });
-          applyServerState(data, false);
-        };
-      }
-      const btnDel = card.querySelector(".act-del");
-      if (btnDel) {
-        btnDel.onclick = async (e) => {
-          e.stopPropagation();
-          const data = await api("/api/remove", { index: idx });
-          applyServerState(data, true);
-        };
-      }
 
       card.addEventListener("dragstart", (e) => {
         dragFromIdx = idx;
@@ -1148,32 +1195,94 @@
     });
   }
 
-  function enterSingleView() {
-    if (!currentDoc()) return;
+  async function enterSingleView(sourceCard = null) {
+    const doc = currentDoc();
+    if (!doc) return;
     hideContextMenu();
+
+    // Đo tọa độ khung thumbnail trước khi chuyển sang xem đơn để chạy hiệu ứng phóng lớn Apple Photos
+    let fromRect = null;
+    if (state.viewMode === "grid") {
+      const cardEl =
+        sourceCard || el.photoGrid.querySelector(`.photo-card[data-doc-id="${CSS.escape(doc.id)}"]`);
+      const thumbEl = cardEl?.querySelector(".photo-thumb-img") || cardEl;
+      if (thumbEl) {
+        const r = thumbEl.getBoundingClientRect();
+        if (r.width > 12 && r.height > 12) fromRect = r;
+      }
+    }
+
     state.viewMode = "single";
     state.compareOriginal = false;
     state.zoom = 1;
     state.panX = 0;
     state.panY = 0;
     renderAll();
+
+    // Hiệu ứng hiện nền + Hero Zoom mượt mà kiểu Apple Photos
+    el.viewerWrap.classList.remove("viewer-fade-in");
+    void el.viewerWrap.offsetWidth;
+    el.viewerWrap.classList.add("viewer-fade-in");
+
+    if (fromRect) {
+      requestAnimationFrame(() => {
+        const vp = $("stageViewport");
+        let toRect = el.stageImage.getBoundingClientRect();
+        if ((toRect.width < 24 || toRect.height < 24) && vp) {
+          const vpRect = vp.getBoundingClientRect();
+          const ar = doc.width > 0 && doc.height > 0 ? doc.width / doc.height : fromRect.width / fromRect.height;
+          const maxW = Math.max(80, vpRect.width - 48);
+          const maxH = Math.max(80, vpRect.height - 48);
+          const estW = maxW / maxH > ar ? maxH * ar : maxW;
+          const estH = estW / ar;
+          toRect = {
+            left: vpRect.left + (vpRect.width - estW) / 2,
+            top: vpRect.top + (vpRect.height - estH) / 2,
+            width: estW,
+            height: estH,
+          };
+        }
+        const dx = fromRect.left + fromRect.width / 2 - (toRect.left + toRect.width / 2);
+        const dy = fromRect.top + fromRect.height / 2 - (toRect.top + toRect.height / 2);
+        const sc = Math.max(0.14, Math.min(1, fromRect.width / Math.max(1, toRect.width)));
+        el.stageImage.classList.add("swiping-live");
+        el.stageImage.style.opacity = "0.75";
+        el.stageImage.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale(${sc.toFixed(4)})`;
+        void el.stageImage.offsetWidth;
+        el.stageImage.classList.remove("swiping-live");
+        el.stageImage.style.opacity = "";
+        updateLivePreviewTransform();
+      });
+    }
+
+    if (doc.source === "apple_photos" && !doc.hydrated) {
+      await ensureAppleDocsHydrated([doc]);
+    }
   }
 
   function exitSingleView() {
     if (state.viewMode !== "single") return;
     hideContextMenu();
+    const activeDoc = currentDoc();
     state.viewMode = "grid";
     state.compareOriginal = false;
     state.zoom = 1;
     state.panX = 0;
     state.panY = 0;
+    el.viewerWrap.classList.remove("viewer-fade-in");
     // Giải phóng texture ảnh lớn 1600px khỏi WKWebView khi quay về lưới
     el.stageImage.removeAttribute("src");
     renderAll();
+    if (activeDoc) {
+      requestAnimationFrame(() => {
+        const card = el.photoGrid.querySelector(`.photo-card[data-doc-id="${CSS.escape(activeDoc.id)}"]`);
+        if (card) card.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      });
+    }
   }
 
   function setGridTileSize(px) {
-    state.gridTileSize = Math.max(120, Math.min(460, Math.round(px)));
+    state.gridTileSize = Math.max(100, Math.min(420, Math.round(px)));
     el.photoGrid.style.setProperty("--grid-tile", `${state.gridTileSize}px`);
     const rng = $("dockGridZoom");
     if (rng) rng.value = state.gridTileSize;
@@ -1424,9 +1533,26 @@
   function renderStage() {
     const doc = currentDoc();
 
+    // Hiển thị cây thư mục Finder ở chế độ Chỉnh sửa ảnh (ẩn khi ở Ghép ảnh để nhường chỗ cho cột Thứ tự ghép ảnh)
+    syncFolderSidebarVisibility();
+    renderFolderBreadcrumb();
+
     if (!state.documents.length) {
+      if (state.currentFolder && state.mode === "edit") {
+        el.emptyState.classList.add("hidden");
+        el.gridWrap.classList.remove("hidden");
+        el.folderEmptyNotice.classList.remove("hidden");
+        el.viewerWrap.classList.add("hidden");
+        el.quadCropWrap.classList.add("hidden");
+        el.bottomDock.classList.add("hidden");
+        el.stageImage.removeAttribute("src");
+        renderSinglePhotoChrome();
+        renderPdfOrderStrip();
+        return;
+      }
       el.emptyState.classList.remove("hidden");
       el.gridWrap.classList.add("hidden");
+      el.folderEmptyNotice.classList.add("hidden");
       el.viewerWrap.classList.add("hidden");
       el.quadCropWrap.classList.add("hidden");
       el.bottomDock.classList.add("hidden");
@@ -1437,6 +1563,7 @@
     }
 
     el.emptyState.classList.add("hidden");
+    el.folderEmptyNotice.classList.add("hidden");
 
     if (state.quadCrop.active && state.mode === "edit") {
       el.gridWrap.classList.add("hidden");
@@ -1529,44 +1656,31 @@
       if (checkedCount > 1) {
         const allChecked = checkedCount === state.documents.length;
         el.bottomDock.innerHTML = `
-          <span class="pill-meta" style="padding:0 8px;font-weight:700;color:var(--accent)">Đã chọn ${checkedCount} ảnh</span>
+          <span class="pill-meta" style="padding:0 8px;font-weight:500;color:var(--accent)">Đã chọn ${checkedCount} ảnh</span>
           <button class="pill-btn" id="dockToggleAllChecks">${allChecked ? "Bỏ chọn" : "Chọn hết"}</button>
           <span class="capsule-sep"></span>
-          <button class="danger-pill-btn" id="dockDeleteChecked">Xóa (${checkedCount})</button>
+          <button class="danger-pill-btn" id="dockDeleteChecked">Chuyển vào Thùng rác (${checkedCount})</button>
         `;
         $("dockToggleAllChecks").onclick = () => (allChecked ? clearAllGridChecks() : selectAllGridChecks());
-        $("dockDeleteChecked").onclick = deleteCheckedDocs;
+        $("dockDeleteChecked").onclick = () => deleteDocsFromComputer();
         return;
       }
 
       el.bottomDock.innerHTML = `
-        <span class="pill-meta" style="padding:0 8px;font-weight:600;color:var(--text-primary)">${state.documents.length} ảnh</span>
+        <span class="pill-meta" style="padding:0 8px;font-weight:400;color:var(--text-primary)">${state.documents.length} ảnh</span>
         <button class="pill-btn" id="dockSelectAll" title="Chọn tất cả ảnh (⌘A / Ctrl+A)">Chọn hết</button>
         <span class="capsule-sep"></span>
         <button class="icon-btn" id="dockGridSmaller" title="Thu nhỏ lưới">−</button>
-        <input id="dockGridZoom" type="range" min="120" max="460" value="${state.gridTileSize}" class="mac-slider dock-zoom-slider" title="Thu phóng kích thước lưới ảnh" />
+        <input id="dockGridZoom" type="range" min="100" max="420" value="${state.gridTileSize}" class="mac-slider dock-zoom-slider" title="Thu phóng kích thước lưới ảnh" />
         <button class="icon-btn" id="dockGridLarger" title="Phóng to lưới">+</button>
         <span class="capsule-sep"></span>
         <button class="pill-btn" id="dockOpenSingle">Phóng lớn</button>
-        <span class="capsule-sep"></span>
-        <button class="mini-text-btn danger" id="dockClearAll" title="Xóa toàn bộ ảnh">Xóa hết</button>
       `;
       $("dockSelectAll").onclick = selectAllGridChecks;
-      $("dockGridSmaller").onclick = () => setGridTileSize(state.gridTileSize - 40);
-      $("dockGridLarger").onclick = () => setGridTileSize(state.gridTileSize + 40);
+      $("dockGridSmaller").onclick = () => setGridTileSize(state.gridTileSize - 36);
+      $("dockGridLarger").onclick = () => setGridTileSize(state.gridTileSize + 36);
       $("dockGridZoom").oninput = (e) => setGridTileSize(parseInt(e.target.value, 10));
       $("dockOpenSingle").onclick = enterSingleView;
-      $("dockClearAll").onclick = async () => {
-        const ok = await showConfirmModal(
-          "Xóa toàn bộ ảnh?",
-          "Tất cả ảnh đang mở sẽ bị xóa khỏi danh sách phiên làm việc hiện tại (file gốc trên ổ đĩa không bị xóa).",
-          "Xóa hết"
-        );
-        if (ok) {
-          const data = await api("/api/clear", {});
-          applyServerState(data, true);
-        }
-      };
       return;
     }
 
@@ -1600,6 +1714,9 @@
       state.lastCheckedIdx = nextIdx;
     }
     applyServerState(data, false);
+    if (state.viewMode === "single" && currentDoc() && currentDoc().source === "apple_photos" && !currentDoc().hydrated) {
+      await ensureAppleDocsHydrated([currentDoc()]);
+    }
     if (animateDir !== 0 && state.viewMode === "single") {
       playStageSwipeEffect(animateDir > 0 ? "swipe-in-next" : "swipe-in-prev");
     }
@@ -1632,9 +1749,14 @@
   // ------------------------------------------------------------------
 
   async function enterQuadCropMode() {
-    const doc = currentDoc();
+    let doc = currentDoc();
     if (!doc) return;
     hideContextMenu();
+    if (doc.source === "apple_photos" && !doc.hydrated) {
+      await ensureAppleDocsHydrated([doc]);
+      doc = currentDoc();
+      if (!doc) return;
+    }
     state.compareOriginal = false;
     state.quadCrop.active = true;
     state.quadCrop.source = "original";
@@ -2013,6 +2135,12 @@
     if (state.quadCrop.active) exitQuadCropMode();
     state.compareOriginal = false;
     const targetIds = state.viewMode === "grid" && state.checkedIds.size > 0 ? [...state.checkedIds] : [];
+    const targetDocs = targetIds.length
+      ? state.documents.filter((d) => targetIds.includes(d.id))
+      : currentDoc()
+        ? [currentDoc()]
+        : [];
+    await ensureAppleDocsHydrated(targetDocs);
     const data = await api("/api/edit", { op, targetIds, ...extra }, busyText);
     applyServerState(data, true);
   }
@@ -2020,32 +2148,54 @@
   async function handleSaveOverwrite() {
     const targets = getSaveTargetDocs();
     if (!targets.length) return;
+    await ensureAppleDocsHydrated(targets);
+
+    // Ảnh từ Apple Photos trên macOS -> hỏi lưu trực tiếp vào thư viện Apple Photos
+    const allApple = targets.every((d) => d.source === "apple_photos" && !d.filePath);
+    if (allApple && window.webkit?.messageHandlers?.nativeBridge) {
+      const ok = await showConfirmModal(
+        targets.length > 1 ? `Lưu ${targets.length} ảnh vào Apple Photos?` : "Lưu vào Apple Photos?",
+        targets.length > 1
+          ? `Lưu ${targets.length} ảnh đã chỉnh sửa vào thư viện Apple Photos của bạn? (Hoặc dùng Save As để lưu thành file trên máy tính).`
+          : `Lưu ảnh "${targets[0].name}" đã chỉnh sửa vào thư viện Apple Photos? (Hoặc dùng Save As để lưu thành file trên máy tính).`,
+        "Lưu vào Apple Photos"
+      );
+      if (!ok) return;
+      await saveTargetsToApplePhotos();
+      return;
+    }
+
     const withPath = targets.filter((d) => !!d.filePath);
     if (targets.length === 1) {
       const doc = targets[0];
-      if (doc.filePath) {
-        const confirmed = await showConfirmModal(
-          "Xác nhận lưu ghi đè?",
-          `Lưu đè trực tiếp lên file gốc "${doc.name}" (chất lượng 100%)? Thao tác này sẽ cập nhật file trên ổ đĩa của bạn.`,
-          "Lưu ghi đè"
-        );
-        if (!confirmed) return;
+      if (!doc.filePath) {
+        await handleSaveAs();
+        return;
       }
+      const confirmed = await showConfirmModal(
+        "Xác nhận lưu ghi đè?",
+        `Lưu đè trực tiếp lên file gốc "${doc.name}" (chất lượng 100%)? Thao tác này sẽ cập nhật file trên ổ đĩa của bạn.`,
+        "Lưu ghi đè"
+      );
+      if (!confirmed) return;
       const data = await api("/api/save", { targetIds: [doc.id] }, "Đang lưu ảnh…");
       applyServerState(data, true);
       return;
     }
 
-    if (withPath.length > 0) {
-      const confirmed = await showConfirmModal(
-        `Xác nhận lưu ghi đè ${targets.length} ảnh?`,
-        `Lưu đè trực tiếp lên file gốc của ${withPath.length} ảnh đã chọn (chất lượng 100%).${
-          withPath.length < targets.length ? " Các ảnh chưa có file gốc sẽ hỏi thư mục lưu." : ""
-        }`,
-        `Lưu ${targets.length} ảnh`
-      );
-      if (!confirmed) return;
+    if (withPath.length === 0) {
+      await handleSaveAs();
+      return;
     }
+
+    const confirmed = await showConfirmModal(
+      `Xác nhận lưu ghi đè ${targets.length} ảnh?`,
+      `Lưu đè trực tiếp lên file gốc của ${withPath.length} ảnh đã chọn (chất lượng 100%).${
+        withPath.length < targets.length ? " Các ảnh chưa có file gốc sẽ hỏi thư mục lưu." : ""
+      }`,
+      `Lưu ${targets.length} ảnh`
+    );
+    if (!confirmed) return;
     const data = await api(
       "/api/save",
       { targetIds: targets.map((d) => d.id) },
@@ -2057,6 +2207,7 @@
   async function handleSaveAs() {
     const targets = getSaveTargetDocs();
     if (!targets.length) return;
+    await ensureAppleDocsHydrated(targets);
     const label =
       targets.length > 1 ? `Đang lưu ${targets.length} ảnh vào thư mục mới…` : "Đang lưu file mới…";
     const data = await api("/api/save-as", { targetIds: targets.map((d) => d.id) }, label);
@@ -2071,6 +2222,9 @@
       renderAll();
       return;
     }
+    // Tự động nạp ảnh gốc cho đúng các ảnh nằm trên trang xem trước hiện tại nếu đang ở Apple Photos
+    const pStart = state.pdf.pageIndex * state.pdf.imagesPerPage;
+    await ensureAppleDocsHydrated(targets.slice(pStart, pStart + state.pdf.imagesPerPage));
     const res = await api("/api/pdf/preview", {
       docIds: getPdfDocIdsPayload(),
       imagesPerPage: state.pdf.imagesPerPage,
@@ -2138,6 +2292,7 @@
       showToast("Hãy mở hoặc thêm ít nhất 1 ảnh trước khi lưu PDF.");
       return;
     }
+    await ensureAppleDocsHydrated(targets);
     const payload = buildPdfLayoutPayload();
     if (outputPath) payload.outputPath = outputPath;
     const data = await api("/api/pdf/export", payload, `Đang lưu file PDF (${targets.length} ảnh)…`);
@@ -2184,6 +2339,7 @@
       showToast("Hãy mở hoặc thêm ít nhất 1 ảnh trước khi in.");
       return;
     }
+    await ensureAppleDocsHydrated(targets);
     const payload = buildPdfLayoutPayload();
     const data = await api("/api/pdf/prepare-print", payload, `Đang chuẩn bị bản in (${targets.length} ảnh)…`);
 
@@ -2315,6 +2471,7 @@
     let pdfWheelPrevAbsY = 0;
     let pdfWheelResetTimer = null;
     let pdfWheelUnlockTimer = null;
+    let wheelPanTimer = null;
 
     function stepPdfPreviewPage(dir) {
       const total = Math.max(1, state.pdf.totalPages);
@@ -2357,9 +2514,12 @@
 
         // Khi người dùng chủ động phóng to bằng nút/thanh kéo (> 105%), vuốt/cuộn để di chuyển vùng xem ảnh
         if (state.zoom > 1.05) {
+          el.stageImage.classList.add("swiping-live");
           state.panX -= e.deltaX;
           state.panY -= e.deltaY;
           updateLivePreviewTransform();
+          clearTimeout(wheelPanTimer);
+          wheelPanTimer = setTimeout(() => el.stageImage.classList.remove("swiping-live"), 90);
           return;
         }
 
@@ -2483,6 +2643,7 @@
       sy = e.clientY;
       ox = state.panX;
       oy = state.panY;
+      el.stageImage.classList.add("swiping-live");
       vp.setPointerCapture(e.pointerId);
     });
     vp.addEventListener("pointermove", (e) => {
@@ -2491,7 +2652,13 @@
       state.panY = oy + (e.clientY - sy);
       updateLivePreviewTransform();
     });
-    vp.addEventListener("pointerup", () => (panning = false));
+    const stopPanning = () => {
+      if (!panning) return;
+      panning = false;
+      el.stageImage.classList.remove("swiping-live");
+    };
+    vp.addEventListener("pointerup", stopPanning);
+    vp.addEventListener("pointercancel", stopPanning);
 
     // Nhấp đúp ảnh phóng lớn để quay về lưới xem trước
     el.stageImage.addEventListener("dblclick", (e) => {
@@ -2736,6 +2903,9 @@
       return [
         { label: "Mở ảnh…", shortcut: "Ctrl+O", action: () => openFilesDialog(true) },
         { label: "Thêm ảnh vào danh sách…", shortcut: "Ctrl+Shift+O", action: () => openFilesDialog(false) },
+        ...(state.hasWindowsICloudPhotos
+          ? [{ label: "iCloud / Apple Photos…", action: () => openApplePhotosLibrary() }]
+          : []),
         { sep: true },
         { label: "Save", shortcut: "Ctrl+S", disabled: !canSave, action: () => handleSaveOverwrite() },
         { label: "Save As…", shortcut: "Ctrl+Shift+S", disabled: !canSave, action: () => handleSaveAs() },
@@ -2758,6 +2928,10 @@
           },
         },
         { sep: true },
+        {
+          label: "Đặt thư mục mặc định khi mở…",
+          action: () => pickDefaultStartupFolder(),
+        },
         {
           label: "Đặt làm trình xem ảnh mặc định…",
           action: async () => {
@@ -2827,6 +3001,13 @@
           shortcut: "Ctrl+\\",
           action: () => el.btnToggleInspector.click(),
         },
+        {
+          label:
+            (state.settings?.inspectorVisibleOnOpen !== false ? "✓ " : "") +
+            "Hiện thanh công cụ bên phải khi mở ứng dụng",
+          action: () => toggleInspectorVisibleOnOpen(),
+        },
+        { sep: true },
         {
           label: "Đổi giao diện Sáng / Tối",
           shortcut: "Ctrl+D",
@@ -2914,8 +3095,1019 @@
     };
   }
 
+  // ------------------------------------------------------------------
+  // Cây thư mục duyệt ảnh trực tiếp kiểu macOS Finder (Left Folder Tree)
+  // ------------------------------------------------------------------
+
+  const ftState = {
+    favorites: [],
+    volumes: [],
+    home: "",
+    expanded: new Set(),
+    childrenCache: new Map(), // path -> [{ name, path, hasChildren }]
+  };
+
+  function syncFolderSidebarVisibility() {
+    if (!el.folderSidebar) return;
+    const hide = state.mode === "pdf" || state.folderSidebarCollapsed;
+    el.folderSidebar.classList.toggle("hidden", hide);
+    if (el.btnToggleFolderSidebar) {
+      el.btnToggleFolderSidebar.classList.toggle("active", !state.folderSidebarCollapsed);
+    }
+  }
+
+  function ftIconSvg(kind) {
+    if (kind === "apple") {
+      return '<svg class="ft-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>';
+    }
+    if (kind === "google") {
+      return '<svg class="ft-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a5 5 0 0 1 5 5H7a5 5 0 0 1 5-5z"/><path d="M22 12a5 5 0 0 1-5 5V7a5 5 0 0 1 5 5z"/><path d="M12 22a5 5 0 0 1-5-5h10a5 5 0 0 1-5 5z"/><path d="M2 12a5 5 0 0 1 5-5v10a5 5 0 0 1-5-5z"/></svg>';
+    }
+    if (kind === "drive") {
+      return '<svg class="ft-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="13" width="20" height="7" rx="2"/><path d="M6 16.5h.01M10 16.5h.01"/><path d="M4 13 6.5 5h11L20 13"/></svg>';
+    }
+    if (kind === "home") {
+      return '<svg class="ft-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+    }
+    return '<svg class="ft-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
+  }
+
+  function isDefaultStartupFolder(folderPath) {
+    if (!folderPath || !state.settings?.defaultFolder) return false;
+    return state.settings.defaultFolder === folderPath;
+  }
+
+  async function setDefaultStartupFolder(folderPath, label = "") {
+    try {
+      const data = await api("/api/settings", {
+        defaultFolder: folderPath || "",
+        defaultFolderLabel: label || "",
+      });
+      applyServerState(data, true);
+      renderFolderTree();
+      renderFolderBreadcrumb();
+    } catch (err) {
+      showToast(err.message || "Không lưu được thư mục mặc định.");
+    }
+  }
+
+  async function pickDefaultStartupFolder() {
+    try {
+      const data = await api("/api/fs/pick-default-folder", {}, "Đang chọn thư mục mặc định…");
+      if (data.cancelled) return;
+      state.mode = "edit";
+      state.viewMode = "grid";
+      state.checkedIds.clear();
+      state.pdfSelectedIds.clear();
+      state.pdfEmptyExplicit = false;
+      if (data.documents && data.documents.length) {
+        state.checkedIds.add(data.documents[0].id);
+        state.lastCheckedIdx = 0;
+      }
+      applyServerState(data, true);
+      renderFolderTree();
+    } catch (err) {
+      showToast(err.message || "Không chọn được thư mục mặc định.");
+    }
+  }
+
+  window.__pickDefaultStartupFolder = pickDefaultStartupFolder;
+
+  function openFolderContextMenu(clientX, clientY, folderPath, label = "") {
+    if (!folderPath) return;
+    const isDef = isDefaultStartupFolder(folderPath);
+    const items = [
+      {
+        label: "Mở thư mục này",
+        action: () => {
+          if (folderPath.startsWith("apple_photos://")) {
+            const albId = folderPath.slice("apple_photos://".length) || "all";
+            browseAppleAlbumInGrid(albId, label || "Apple Photos");
+          } else {
+            browseFolderPath(folderPath);
+          }
+        },
+      },
+      { sep: true },
+      isDef
+        ? {
+            label: "Bỏ đặt làm thư mục mặc định",
+            action: () => setDefaultStartupFolder("", ""),
+          }
+        : {
+            label: "★ Đặt làm thư mục mặc định khi mở ứng dụng",
+            action: () => setDefaultStartupFolder(folderPath, label),
+          },
+    ];
+
+    el.imgContextMenu.innerHTML = "";
+    items.forEach((it) => {
+      if (it.sep) {
+        const sep = document.createElement("div");
+        sep.className = "ctx-sep";
+        el.imgContextMenu.appendChild(sep);
+        return;
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ctx-item";
+      btn.innerHTML = `<span>${escapeHtml(it.label)}</span>`;
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        hideContextMenu();
+        it.action();
+      };
+      el.imgContextMenu.appendChild(btn);
+    });
+
+    el.imgContextMenu.classList.remove("hidden");
+    const menuRect = el.imgContextMenu.getBoundingClientRect();
+    const pad = 10;
+    let x = clientX;
+    let y = clientY;
+    if (x + menuRect.width + pad > window.innerWidth) x = Math.max(pad, window.innerWidth - menuRect.width - pad);
+    if (y + menuRect.height + pad > window.innerHeight) y = Math.max(pad, window.innerHeight - menuRect.height - pad);
+    el.imgContextMenu.style.left = `${x}px`;
+    el.imgContextMenu.style.top = `${y}px`;
+  }
+
+  function renderFolderTreeNode(node, depth = 0) {
+    const wrap = document.createElement("div");
+    wrap.className = "ft-node";
+
+    const isExpanded = ftState.expanded.has(node.path);
+    const isActive = state.currentFolder && state.currentFolder === node.path;
+    const isDef = isDefaultStartupFolder(node.path);
+
+    const row = document.createElement("div");
+    row.className = "ft-row" + (isActive ? " active" : "");
+    row.style.paddingLeft = `${6 + depth * 14}px`;
+    row.title = isDef ? `${node.path} (Thư mục mặc định khi mở)` : node.path;
+
+    const chev = document.createElement("button");
+    chev.type = "button";
+    chev.className = "ft-chevron" + (isExpanded ? " expanded" : "") + (!node.hasChildren ? " leaf" : "");
+    chev.textContent = "▸";
+    chev.onclick = async (e) => {
+      e.stopPropagation();
+      if (!node.hasChildren) return;
+      if (ftState.expanded.has(node.path)) {
+        ftState.expanded.delete(node.path);
+        renderFolderTree();
+      } else {
+        ftState.expanded.add(node.path);
+        if (!ftState.childrenCache.has(node.path)) {
+          try {
+            const res = await api(`/api/fs/children?path=${encodeURIComponent(node.path)}`);
+            ftState.childrenCache.set(node.path, res.folders || []);
+          } catch {
+            ftState.childrenCache.set(node.path, []);
+          }
+        }
+        renderFolderTree();
+      }
+    };
+
+    const iconWrap = document.createElement("span");
+    iconWrap.innerHTML = ftIconSvg(node.icon || "folder");
+    const lbl = document.createElement("span");
+    lbl.className = "ft-label";
+    lbl.textContent = node.name;
+
+    row.appendChild(chev);
+    row.appendChild(iconWrap.firstElementChild);
+    row.appendChild(lbl);
+    if (isDef) {
+      const star = document.createElement("span");
+      star.className = "ft-star-badge";
+      star.textContent = "★";
+      star.title = "Thư mục mặc định khi mở ứng dụng";
+      row.appendChild(star);
+    }
+
+    row.addEventListener("click", () => {
+      browseFolderPath(node.path);
+    });
+    row.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      if (node.hasChildren) chev.click();
+    });
+    row.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openFolderContextMenu(e.clientX, e.clientY, node.path, node.name);
+    });
+
+    wrap.appendChild(row);
+
+    if (isExpanded) {
+      const children = ftState.childrenCache.get(node.path) || [];
+      if (children.length) {
+        const subWrap = document.createElement("div");
+        subWrap.className = "ft-children";
+        children.forEach((child) => subWrap.appendChild(renderFolderTreeNode(child, depth + 1)));
+        wrap.appendChild(subWrap);
+      }
+    }
+
+    return wrap;
+  }
+
+  function renderFolderTree() {
+    if (!el.folderTreeBody) return;
+    el.folderTreeBody.innerHTML = "";
+
+    // 1. Thư viện ảnh hệ thống (chỉ hiện mục này khi có Apple Photos trên macOS hoặc iCloud Photos trên Windows)
+    if (hasNativeApplePhotos() || state.hasWindowsICloudPhotos) {
+      const libTitle = document.createElement("div");
+      libTitle.className = "ft-section-title";
+      libTitle.textContent = "Thư viện ảnh";
+      el.folderTreeBody.appendChild(libTitle);
+    }
+
+    if (hasNativeApplePhotos()) {
+      const apWrap = document.createElement("div");
+      apWrap.className = "ft-node";
+      const apIsActive = !!(state.currentFolder && state.currentFolder === "apple_photos://all");
+
+      const apRow = document.createElement("div");
+      apRow.className = "ft-row apple-item" + (apIsActive ? " active" : "");
+
+      const apChev = document.createElement("button");
+      apChev.type = "button";
+      apChev.className = "ft-chevron" + (apBrowse.expanded ? " expanded" : "");
+      apChev.textContent = "▸";
+      apChev.onclick = (e) => {
+        e.stopPropagation();
+        if (apBrowse.expanded) {
+          apBrowse.expanded = false;
+          renderFolderTree();
+        } else {
+          apBrowse.expanded = true;
+          if (!apBrowse.albums.length) {
+            apBrowse.pendingAutoBrowse = false;
+            window.webkit?.messageHandlers?.nativeBridge?.postMessage({ action: "applePhotosRequestAlbums" });
+          }
+          renderFolderTree();
+        }
+      };
+
+      const apIcon = document.createElement("span");
+      apIcon.innerHTML = ftIconSvg("apple");
+      const apLbl = document.createElement("span");
+      apLbl.className = "ft-label";
+      apLbl.textContent = "Apple Photos";
+
+      apRow.appendChild(apChev);
+      apRow.appendChild(apIcon.firstElementChild);
+      apRow.appendChild(apLbl);
+      if (isDefaultStartupFolder("apple_photos://all")) {
+        const star = document.createElement("span");
+        star.className = "ft-star-badge";
+        star.textContent = "★";
+        star.title = "Thư mục mặc định khi mở ứng dụng";
+        apRow.appendChild(star);
+      }
+      apRow.onclick = () => openApplePhotosDirect();
+      apRow.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openFolderContextMenu(e.clientX, e.clientY, "apple_photos://all", "Apple Photos");
+      });
+      apWrap.appendChild(apRow);
+
+      if (apBrowse.expanded && apBrowse.albums.length) {
+        const sub = document.createElement("div");
+        sub.className = "ft-children";
+        apBrowse.albums.forEach((alb) => {
+          const albKey = `apple_photos://${alb.id}`;
+          const row = document.createElement("div");
+          const active = state.currentFolder === albKey;
+          const isDefAlb = isDefaultStartupFolder(albKey);
+          row.className = "ft-row" + (active ? " active" : "");
+          row.style.paddingLeft = "22px";
+          row.title = `${alb.title} (${alb.count} ảnh)`;
+          row.innerHTML = `<span class="ft-chevron leaf">▸</span>${ftIconSvg("folder")}<span class="ft-label">${escapeHtml(
+            alb.title
+          )}</span>${isDefAlb ? '<span class="ft-star-badge" title="Mặc định khi mở">★</span>' : ""}<span class="album-cnt">${alb.count}</span>`;
+          row.onclick = () => browseAppleAlbumInGrid(alb.id, alb.title);
+          row.addEventListener("contextmenu", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openFolderContextMenu(e.clientX, e.clientY, albKey, alb.title);
+          });
+          sub.appendChild(row);
+        });
+        apWrap.appendChild(sub);
+      }
+      el.folderTreeBody.appendChild(apWrap);
+    } else if (state.hasWindowsICloudPhotos) {
+      const icRow = document.createElement("div");
+      const icActive = state.currentFolder && state.windowsICloudPhotosDir && state.currentFolder === state.windowsICloudPhotosDir;
+      icRow.className = "ft-row apple-item" + (icActive ? " active" : "");
+      icRow.innerHTML = `<span class="ft-chevron leaf">▸</span>${ftIconSvg("apple")}<span class="ft-label">iCloud Photos</span>`;
+      icRow.onclick = () => {
+        if (state.windowsICloudPhotosDir) browseFolderPath(state.windowsICloudPhotosDir);
+      };
+      el.folderTreeBody.appendChild(icRow);
+    }
+
+    // 2. Yêu thích kiểu Finder
+    if (ftState.favorites.length) {
+      const favTitle = document.createElement("div");
+      favTitle.className = "ft-section-title";
+      favTitle.textContent = "Yêu thích";
+      el.folderTreeBody.appendChild(favTitle);
+      ftState.favorites.forEach((fav) => el.folderTreeBody.appendChild(renderFolderTreeNode(fav, 0)));
+    }
+
+    // 3. Ổ đĩa / Thiết bị
+    if (ftState.volumes.length) {
+      const volTitle = document.createElement("div");
+      volTitle.className = "ft-section-title";
+      volTitle.textContent = "Thiết bị";
+      el.folderTreeBody.appendChild(volTitle);
+      ftState.volumes.forEach((vol) => el.folderTreeBody.appendChild(renderFolderTreeNode(vol, 0)));
+    }
+  }
+
+  function renderFolderBreadcrumb() {
+    if (!el.folderBar || !el.folderBreadcrumb) return;
+    if (!state.currentFolder || state.mode !== "edit") {
+      el.folderBar.classList.add("hidden");
+      if (el.gridLoadMoreWrap) el.gridLoadMoreWrap.classList.add("hidden");
+      return;
+    }
+    el.folderBar.classList.remove("hidden");
+
+    if (el.btnSetDefaultFolder) {
+      const isDef = isDefaultStartupFolder(state.currentFolder);
+      el.btnSetDefaultFolder.classList.toggle("active", isDef);
+      el.btnSetDefaultFolder.textContent = isDef ? "★ Mặc định" : "☆ Đặt mặc định";
+      el.btnSetDefaultFolder.title = isDef
+        ? "Đang là thư mục mở mặc định (bấm để bỏ)"
+        : "Đặt thư mục hiện tại làm thư mục mặc định mỗi khi mở ứng dụng";
+    }
+
+    // Chế độ duyệt trực tiếp thư viện Apple Photos trên lưới chính
+    if (state.currentFolder.startsWith("apple_photos://")) {
+      const isMore = apBrowse.total > state.documents.length;
+      el.folderCountBadge.textContent =
+        apBrowse.total > state.documents.length
+          ? `${state.documents.length} / ${apBrowse.total} ảnh`
+          : `${state.documents.length} ảnh`;
+      el.folderBreadcrumb.innerHTML = "";
+      const rootBtn = document.createElement("button");
+      rootBtn.type = "button";
+      rootBtn.className = "bc-btn";
+      rootBtn.textContent = "Apple Photos";
+      rootBtn.onclick = () => browseAppleAlbumInGrid("all", "Tất cả ảnh");
+      el.folderBreadcrumb.appendChild(rootBtn);
+
+      const sep = document.createElement("span");
+      sep.className = "bc-sep";
+      sep.textContent = "›";
+      el.folderBreadcrumb.appendChild(sep);
+
+      const curBtn = document.createElement("button");
+      curBtn.type = "button";
+      curBtn.className = "bc-btn current";
+      curBtn.textContent = apBrowse.activeAlbumTitle || "Tất cả ảnh";
+      el.folderBreadcrumb.appendChild(curBtn);
+
+      if (el.gridLoadMoreWrap && el.btnGridLoadMore) {
+        el.gridLoadMoreWrap.classList.toggle("hidden", !isMore);
+        el.btnGridLoadMore.disabled = apBrowse.loading;
+        el.btnGridLoadMore.textContent = apBrowse.loading
+          ? "Đang tải thêm ảnh…"
+          : `Tải thêm ảnh (${state.documents.length} / ${apBrowse.total})`;
+      }
+      return;
+    }
+
+    if (el.gridLoadMoreWrap) el.gridLoadMoreWrap.classList.add("hidden");
+    el.folderCountBadge.textContent = `${state.documents.length} ảnh`;
+
+    const raw = state.currentFolder;
+    const isWin = raw.includes("\\") || /^[A-Za-z]:/.test(raw);
+    const sep = isWin ? "\\" : "/";
+    const parts = raw.split(/[\\/]+/).filter(Boolean);
+    const crumbs = [];
+
+    if (isWin) {
+      let acc = "";
+      parts.forEach((p, idx) => {
+        acc = idx === 0 ? `${p}\\` : `${acc}${acc.endsWith("\\") ? "" : "\\"}${p}`;
+        crumbs.push({ label: p, path: acc });
+      });
+    } else {
+      let acc = "";
+      parts.forEach((p) => {
+        acc += `/${p}`;
+        crumbs.push({ label: p, path: acc });
+      });
+      if (!crumbs.length) crumbs.push({ label: "/", path: "/" });
+    }
+
+    // Chỉ hiện tối đa 5 cấp cuối cho gọn gàng như Finder
+    const displayCrumbs = crumbs.length > 5 ? crumbs.slice(-5) : crumbs;
+    el.folderBreadcrumb.innerHTML = "";
+    displayCrumbs.forEach((c, idx) => {
+      if (idx > 0) {
+        const s = document.createElement("span");
+        s.className = "bc-sep";
+        s.textContent = "›";
+        el.folderBreadcrumb.appendChild(s);
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "bc-btn" + (idx === displayCrumbs.length - 1 ? " current" : "");
+      btn.textContent = c.label;
+      btn.title = c.path;
+      btn.onclick = () => browseFolderPath(c.path);
+      el.folderBreadcrumb.appendChild(btn);
+    });
+  }
+
+  async function browseFolderPath(folderPath, { force = false, silent = false } = {}) {
+    if (!folderPath) return;
+    if (!force && state.documents.some((d) => d.dirty)) {
+      const dirtyCnt = state.documents.filter((d) => d.dirty).length;
+      const ok = await showConfirmModal(
+        "Chuyển sang thư mục khác?",
+        `Có ${dirtyCnt} ảnh đã chỉnh sửa nhưng chưa lưu. Chuyển thư mục sẽ bỏ các thay đổi chưa lưu này.`,
+        "Chuyển thư mục"
+      );
+      if (!ok) return;
+    }
+
+    try {
+      const data = await api("/api/fs/browse", { path: folderPath }, silent ? "" : "Đang mở thư mục…");
+      state.mode = "edit";
+      state.viewMode = "grid";
+      state.zoom = 1;
+      state.panX = 0;
+      state.panY = 0;
+      state.compareOriginal = false;
+      state.checkedIds.clear();
+      state.pdfSelectedIds.clear();
+      state.pdfEmptyExplicit = false;
+      if (data.documents && data.documents.length) {
+        state.checkedIds.add(data.documents[0].id);
+        state.lastCheckedIdx = 0;
+      }
+      try {
+        localStorage.setItem("piccrop_last_folder", data.currentFolder || folderPath);
+      } catch {}
+      applyServerState(data, !silent);
+      renderFolderTree();
+    } catch (err) {
+      if (!silent) showToast(err.message || "Không mở được thư mục.");
+    }
+  }
+
+  async function initFolderTree(autoBrowseIfEmpty = false) {
+    try {
+      const roots = await api("/api/fs/roots");
+      ftState.favorites = roots.favorites || [];
+      ftState.volumes = roots.volumes || [];
+      ftState.home = roots.home || "";
+      if (roots.savedDefaultFolder !== undefined) {
+        state.settings.defaultFolder = roots.savedDefaultFolder || null;
+        state.settings.defaultFolderLabel = roots.savedDefaultFolderLabel || "";
+      }
+      renderFolderTree();
+
+      if (autoBrowseIfEmpty && state.documents.length === 0) {
+        const savedDefault = roots.savedDefaultFolder || "";
+        if (savedDefault && savedDefault.startsWith("apple_photos://")) {
+          if (hasNativeApplePhotos()) {
+            const albId = savedDefault.slice("apple_photos://".length) || "all";
+            const albTitle = roots.savedDefaultFolderLabel || (albId === "all" ? "Tất cả ảnh" : "Apple Photos");
+            apBrowse.expanded = true;
+            apBrowse.pendingAutoBrowse = false;
+            window.webkit.messageHandlers.nativeBridge.postMessage({ action: "applePhotosRequestAlbums" });
+            browseAppleAlbumInGrid(albId, albTitle);
+            renderFolderTree();
+            return;
+          }
+          if (state.windowsICloudPhotosDir) {
+            await browseFolderPath(state.windowsICloudPhotosDir, { force: true, silent: true });
+            return;
+          }
+        }
+        let lastFolder = "";
+        try {
+          lastFolder = localStorage.getItem("piccrop_last_folder") || "";
+        } catch {}
+        const target = savedDefault || lastFolder || roots.defaultFolder || "";
+        if (target) {
+          await browseFolderPath(target, { force: true, silent: true });
+          if (!state.currentFolder && roots.defaultFolder && target !== roots.defaultFolder) {
+            await browseFolderPath(roots.defaultFolder, { force: true, silent: true });
+          }
+        }
+      }
+    } catch {}
+  }
+
+  // ------------------------------------------------------------------
+  // Tích hợp Apple Photos (macOS PhotoKit) & Google Photos (Picker API)
+  // ------------------------------------------------------------------
+
+  const apBrowse = {
+    expanded: false,
+    albums: [],
+    activeAlbumId: null,
+    activeAlbumTitle: "Tất cả ảnh",
+    total: 0,
+    loading: false,
+    pendingAutoBrowse: false,
+    pendingAppend: false,
+  };
+
+  let appleHydrateResolver = null;
+
+  async function ensureAppleDocsHydrated(docs) {
+    if (!hasNativeApplePhotos() || !docs || !docs.length) return;
+    const needed = docs.filter((d) => d && d.source === "apple_photos" && !d.hydrated && d.externalId);
+    if (!needed.length) return;
+
+    setBusy(true, needed.length > 1 ? `Đang tải ảnh gốc (${needed.length} ảnh Apple Photos)…` : "Đang tải ảnh gốc từ Apple Photos…");
+    try {
+      const exported = await new Promise((resolve) => {
+        appleHydrateResolver = resolve;
+        window.webkit.messageHandlers.nativeBridge.postMessage({
+          action: "applePhotosHydrateAssets",
+          items: needed.map((d) => ({ docId: d.id, assetId: d.externalId })),
+        });
+      });
+      if (exported && exported.length) {
+        const data = await api("/api/apple-photos/hydrate", { items: exported });
+        applyServerState(data, false);
+      }
+    } finally {
+      appleHydrateResolver = null;
+      setBusy(false);
+    }
+  }
+
+  window.__onApplePhotosHydrated = (payload) => {
+    const fn = appleHydrateResolver;
+    appleHydrateResolver = null;
+    if (fn) fn(payload?.items || []);
+  };
+
+  function openApplePhotosDirect() {
+    if (!hasNativeApplePhotos()) {
+      if (state.windowsICloudPhotosDir) {
+        browseFolderPath(state.windowsICloudPhotosDir);
+        return;
+      }
+      showToast("Duyệt thư viện Apple Photos trực tiếp khả dụng trên macOS (hoặc cài iCloud for Windows).");
+      return;
+    }
+    apBrowse.expanded = true;
+    if (apBrowse.albums.length) {
+      const first = apBrowse.albums[0];
+      browseAppleAlbumInGrid(first.id, first.title);
+      renderFolderTree();
+      return;
+    }
+    apBrowse.pendingAutoBrowse = true;
+    setBusy(true, "Đang kết nối Apple Photos…");
+    window.webkit.messageHandlers.nativeBridge.postMessage({ action: "applePhotosRequestAlbums" });
+  }
+
+  async function browseAppleAlbumInGrid(albumId, albumTitle, { append = false } = {}) {
+    if (!hasNativeApplePhotos()) return;
+    if (!append && state.documents.some((d) => d.dirty)) {
+      const dirtyCnt = state.documents.filter((d) => d.dirty).length;
+      const ok = await showConfirmModal(
+        "Chuyển sang album khác?",
+        `Có ${dirtyCnt} ảnh đã chỉnh sửa nhưng chưa lưu. Chuyển album sẽ bỏ các thay đổi chưa lưu này.`,
+        "Chuyển album"
+      );
+      if (!ok) return;
+    }
+    apBrowse.activeAlbumId = albumId;
+    apBrowse.activeAlbumTitle = albumTitle || "Apple Photos";
+    apBrowse.loading = true;
+    apBrowse.pendingAppend = !!append;
+    const offset = append ? state.documents.length : 0;
+    if (!append) {
+      setBusy(true, `Đang tải ${apBrowse.activeAlbumTitle}…`);
+    } else if (el.btnGridLoadMore) {
+      el.btnGridLoadMore.disabled = true;
+      el.btnGridLoadMore.textContent = "Đang tải thêm ảnh…";
+    }
+    window.webkit.messageHandlers.nativeBridge.postMessage({
+      action: "applePhotosFetchAssets",
+      albumId,
+      offset,
+      limit: 60,
+    });
+  }
+
+  const apState = {
+    albums: [],
+    activeAlbumId: "all",
+    assets: [],
+    total: 0,
+    selectedIds: new Set(),
+    lastSelectedIdx: -1,
+    loading: false,
+  };
+
+  function hasNativeApplePhotos() {
+    return !!window.webkit?.messageHandlers?.nativeBridge;
+  }
+
+  function syncCloudButtonsVisibility() {
+    const showApple = hasNativeApplePhotos() || state.hasWindowsICloudPhotos;
+    const appleLabel = hasNativeApplePhotos() ? "Apple Photos" : "iCloud Photos";
+    if (el.btnEmptyApplePhotos) {
+      el.btnEmptyApplePhotos.classList.toggle("hidden", !showApple);
+      el.btnEmptyApplePhotos.textContent = appleLabel;
+    }
+    if (el.lnkGridApplePhotos) {
+      el.lnkGridApplePhotos.classList.toggle("hidden", !showApple);
+      el.lnkGridApplePhotos.textContent = `• ${appleLabel}`;
+    }
+  }
+
+  function updateApplePhotosFooter() {
+    const n = apState.selectedIds.size;
+    el.btnAppleOpenSelected.disabled = n === 0;
+    el.btnAppleAddSelected.disabled = n === 0;
+    el.btnAppleDeleteAssets.disabled = n === 0;
+    el.btnAppleOpenSelected.textContent = n > 0 ? `Mở ${n} ảnh` : "Mở ảnh đã chọn";
+    el.btnAppleAddSelected.textContent = n > 0 ? `Thêm ${n} ảnh` : "Thêm vào danh sách";
+  }
+
+  function renderAppleAlbums() {
+    el.appleAlbumsList.innerHTML = "";
+    apState.albums.forEach((alb) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "album-btn" + (alb.id === apState.activeAlbumId ? " active" : "");
+      btn.innerHTML = `<span class="album-title">${escapeHtml(alb.title)}</span><span class="album-cnt">${alb.count}</span>`;
+      btn.onclick = () => {
+        if (apState.activeAlbumId === alb.id && apState.assets.length) return;
+        apState.activeAlbumId = alb.id;
+        apState.assets = [];
+        apState.selectedIds.clear();
+        apState.lastSelectedIdx = -1;
+        renderAppleAlbums();
+        requestAppleAssets(alb.id, 0);
+      };
+      el.appleAlbumsList.appendChild(btn);
+    });
+  }
+
+  function renderAppleAssetsGrid() {
+    el.applePhotosGrid.innerHTML = "";
+    if (!apState.assets.length && !apState.loading) {
+      el.applePhotosStatus.textContent = "Album này chưa có hình ảnh nào.";
+      el.applePhotosStatus.classList.remove("hidden");
+    } else if (!apState.loading) {
+      el.applePhotosStatus.classList.add("hidden");
+    }
+
+    apState.assets.forEach((asset, idx) => {
+      const card = document.createElement("div");
+      card.className = "ap-card" + (apState.selectedIds.has(asset.id) ? " selected" : "");
+      card.dataset.assetId = asset.id;
+      card.title = `${asset.filename} (${asset.width}×${asset.height}) — Nhấp chọn nhiều • Nhấp đúp mở ngay`;
+      card.innerHTML = `
+        <div class="ap-thumb-wrap">
+          ${asset.thumbDataUrl ? `<img src="${asset.thumbDataUrl}" alt="" draggable="false" />` : ""}
+          <button type="button" class="ap-fav-btn${asset.isFavorite ? " fav" : ""}" title="${asset.isFavorite ? "Bỏ Yêu thích" : "Đánh dấu Yêu thích"}">♥</button>
+        </div>
+        <div class="ap-name">${escapeHtml(asset.filename)}</div>
+      `;
+
+      const favBtn = card.querySelector(".ap-fav-btn");
+      favBtn.onclick = (e) => {
+        e.stopPropagation();
+        const nextFav = !asset.isFavorite;
+        asset.isFavorite = nextFav;
+        favBtn.classList.toggle("fav", nextFav);
+        window.webkit?.messageHandlers?.nativeBridge?.postMessage({
+          action: "applePhotosToggleFavorite",
+          assetId: asset.id,
+          isFavorite: nextFav,
+        });
+      };
+
+      card.addEventListener("click", (e) => {
+        if (e.target.closest(".ap-fav-btn")) return;
+        if (e.shiftKey && apState.lastSelectedIdx >= 0) {
+          const lo = Math.min(apState.lastSelectedIdx, idx);
+          const hi = Math.max(apState.lastSelectedIdx, idx);
+          if (!(e.metaKey || e.ctrlKey)) apState.selectedIds.clear();
+          for (let i = lo; i <= hi; i++) apState.selectedIds.add(apState.assets[i].id);
+        } else if (e.metaKey || e.ctrlKey) {
+          if (apState.selectedIds.has(asset.id)) apState.selectedIds.delete(asset.id);
+          else apState.selectedIds.add(asset.id);
+          apState.lastSelectedIdx = idx;
+        } else {
+          apState.selectedIds.clear();
+          apState.selectedIds.add(asset.id);
+          apState.lastSelectedIdx = idx;
+        }
+        el.applePhotosGrid.querySelectorAll(".ap-card").forEach((c) => {
+          c.classList.toggle("selected", apState.selectedIds.has(c.dataset.assetId));
+        });
+        updateApplePhotosFooter();
+      });
+
+      card.addEventListener("dblclick", (e) => {
+        if (e.target.closest(".ap-fav-btn")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        importApplePhotos([asset.id], state.documents.length === 0);
+      });
+
+      el.applePhotosGrid.appendChild(card);
+    });
+
+    el.applePhotosMoreWrap.classList.toggle("hidden", apState.assets.length >= apState.total || apState.loading);
+    updateApplePhotosFooter();
+  }
+
+  function requestAppleAssets(albumId, offset) {
+    apState.loading = true;
+    if (offset === 0) {
+      el.applePhotosGrid.innerHTML = "";
+      el.applePhotosStatus.textContent = "Đang tải ảnh từ Apple Photos…";
+      el.applePhotosStatus.classList.remove("hidden");
+      el.applePhotosMoreWrap.classList.add("hidden");
+    } else {
+      el.btnApplePhotosMore.disabled = true;
+      el.btnApplePhotosMore.textContent = "Đang tải thêm…";
+    }
+    window.webkit?.messageHandlers?.nativeBridge?.postMessage({
+      action: "applePhotosFetchAssets",
+      albumId,
+      offset,
+      limit: 48,
+    });
+  }
+
+  function importApplePhotos(assetIds, replace) {
+    if (!assetIds.length) return;
+    closeApplePhotosModal();
+    setBusy(true, `Đang tải ${assetIds.length} ảnh từ Apple Photos…`);
+    window.webkit?.messageHandlers?.nativeBridge?.postMessage({
+      action: "applePhotosImportAssets",
+      assetIds,
+      replace: !!replace,
+    });
+  }
+
+  async function openApplePhotosLibrary() {
+    hideContextMenu();
+    if (hasNativeApplePhotos()) {
+      openApplePhotosDirect();
+      return;
+    }
+    if (state.windowsICloudPhotosDir) {
+      await browseFolderPath(state.windowsICloudPhotosDir);
+      return;
+    }
+    showToast("Quản lý thư viện Apple Photos khả dụng trên macOS (hoặc cài iCloud for Windows).");
+  }
+
+  function closeApplePhotosModal() {
+    el.applePhotosModalBackdrop.classList.add("hidden");
+  }
+
+  async function saveTargetsToApplePhotos() {
+    if (!hasNativeApplePhotos()) {
+      showToast("Lưu trực tiếp vào Apple Photos chỉ hỗ trợ trên macOS.");
+      return;
+    }
+    const targets = getSaveTargetDocs();
+    if (!targets.length) {
+      showToast("Hãy chọn ít nhất 1 ảnh để lưu vào Apple Photos.");
+      return;
+    }
+    await ensureAppleDocsHydrated(targets);
+    const res = await api(
+      "/api/export-temp-images",
+      { targetIds: targets.map((d) => d.id) },
+      `Đang chuẩn bị lưu ${targets.length} ảnh vào Apple Photos…`
+    );
+    if (!res.paths || !res.paths.length) return;
+    setBusy(true, `Đang lưu ${res.paths.length} ảnh vào Apple Photos…`);
+    window.webkit.messageHandlers.nativeBridge.postMessage({
+      action: "applePhotosSaveImages",
+      paths: res.paths,
+    });
+  }
+
+  window.__onApplePhotosAlbums = (payload) => {
+    setBusy(false);
+    apState.loading = false;
+    if (!payload || !payload.authorized) {
+      showToast(payload?.error || "Chưa được cấp quyền truy cập Apple Photos.");
+      return;
+    }
+    apBrowse.albums = payload.albums || [];
+    apBrowse.expanded = true;
+    renderFolderTree();
+    if (apBrowse.pendingAutoBrowse && apBrowse.albums.length) {
+      apBrowse.pendingAutoBrowse = false;
+      const first = apBrowse.albums[0];
+      browseAppleAlbumInGrid(first.id, first.title);
+    }
+  };
+
+  window.__onApplePhotosAssets = async (payload) => {
+    apBrowse.loading = false;
+    setBusy(false);
+    if (!payload || payload.albumId !== apBrowse.activeAlbumId) return;
+    apBrowse.total = payload.total || 0;
+    const append = !!apBrowse.pendingAppend;
+    apBrowse.pendingAppend = false;
+
+    const data = await api("/api/apple-photos/browse-album", {
+      albumId: payload.albumId,
+      albumTitle: apBrowse.activeAlbumTitle,
+      assets: payload.assets || [],
+      append,
+    });
+    if (!append) {
+      state.mode = "edit";
+      state.viewMode = "grid";
+      state.zoom = 1;
+      state.panX = 0;
+      state.panY = 0;
+      state.compareOriginal = false;
+      state.checkedIds.clear();
+      state.pdfSelectedIds.clear();
+      state.pdfEmptyExplicit = false;
+      if (data.documents && data.documents.length) {
+        state.checkedIds.add(data.documents[0].id);
+        state.lastCheckedIdx = 0;
+      }
+    }
+    applyServerState(data, false);
+    renderFolderTree();
+  };
+
+  window.__onApplePhotosImported = async (payload) => {
+    try {
+      const items = payload?.items || [];
+      if (!items.length) {
+        setBusy(false);
+        showToast("Không tải được ảnh từ Apple Photos.");
+        return;
+      }
+      const data = await api(
+        "/api/apple-photos/import-paths",
+        { items, replace: !!payload.replace },
+        `Đang nạp ${items.length} ảnh từ Apple Photos…`
+      );
+      state.zoom = 1;
+      state.panX = 0;
+      state.panY = 0;
+      state.compareOriginal = false;
+      state.viewMode = "grid";
+      if (payload.replace || state.checkedIds.size === 0) {
+        state.checkedIds.clear();
+        if (data.documents && data.documents.length) {
+          const selIdx = Math.max(0, data.selectedIndex);
+          state.checkedIds.add((data.documents[selIdx] || data.documents[0]).id);
+          state.lastCheckedIdx = selIdx;
+        }
+      }
+      applyServerState(data, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  window.__onApplePhotosSaved = (payload) => {
+    setBusy(false);
+    if (payload?.error) {
+      showToast(payload.error);
+    } else if (payload?.savedCount > 0) {
+      showToast(`Đã lưu ${payload.savedCount} ảnh vào thư viện Apple Photos.`);
+    }
+  };
+
+  window.__onApplePhotosMutated = async (payload) => {
+    if (!payload) return;
+    if (!payload.success) {
+      if (payload.error) showToast(payload.error);
+      return;
+    }
+    if (payload.action === "delete") {
+      const removedSet = new Set(payload.assetIds || []);
+      const docIdsToDrop = state.documents
+        .filter((d) => d.source === "apple_photos" && d.externalId && removedSet.has(d.externalId))
+        .map((d) => d.id);
+      if (docIdsToDrop.length) {
+        const data = await api("/api/remove-many", { ids: docIdsToDrop });
+        docIdsToDrop.forEach((id) => state.checkedIds.delete(id));
+        apBrowse.total = Math.max(0, apBrowse.total - removedSet.size);
+        applyServerState(data, false);
+      }
+      showToast(`Đã chuyển ${removedSet.size} ảnh vào mục Đã xóa gần đây trong Apple Photos.`);
+    } else if (payload.action === "favorite") {
+      showToast(payload.isFavorite ? "Đã đánh dấu Yêu thích trong Apple Photos." : "Đã bỏ Yêu thích trong Apple Photos.");
+    }
+  };
+
+  window.__openApplePhotos = openApplePhotosLibrary;
+  window.__saveToApplePhotos = saveTargetsToApplePhotos;
+
   function bindEvents() {
     setupWinMenuBar();
+    syncCloudButtonsVisibility();
+
+    if (el.btnEmptyApplePhotos) el.btnEmptyApplePhotos.onclick = openApplePhotosLibrary;
+    if (el.lnkGridApplePhotos) el.lnkGridApplePhotos.onclick = openApplePhotosLibrary;
+
+    if (el.btnGridLoadMore) {
+      el.btnGridLoadMore.onclick = () => {
+        if (apBrowse.activeAlbumId && !apBrowse.loading) {
+          browseAppleAlbumInGrid(apBrowse.activeAlbumId, apBrowse.activeAlbumTitle, { append: true });
+        }
+      };
+    }
+
+    // Cây thư mục duyệt ảnh kiểu Finder
+    if (el.btnToggleFolderSidebar) {
+      el.btnToggleFolderSidebar.onclick = () => {
+        state.folderSidebarCollapsed = !state.folderSidebarCollapsed;
+        syncFolderSidebarVisibility();
+      };
+    }
+    if (el.btnRefreshFolder) {
+      el.btnRefreshFolder.onclick = () => {
+        ftState.childrenCache.clear();
+        if (state.currentFolder && state.currentFolder.startsWith("apple_photos://") && apBrowse.activeAlbumId) {
+          browseAppleAlbumInGrid(apBrowse.activeAlbumId, apBrowse.activeAlbumTitle, { append: false });
+        } else if (state.currentFolder) {
+          browseFolderPath(state.currentFolder, { force: false });
+        } else {
+          initFolderTree(false);
+        }
+      };
+    }
+    if (el.btnSetDefaultFolder) {
+      el.btnSetDefaultFolder.onclick = () => {
+        if (!state.currentFolder) return;
+        if (isDefaultStartupFolder(state.currentFolder)) {
+          setDefaultStartupFolder("", "");
+        } else {
+          const lbl = state.currentFolder.startsWith("apple_photos://")
+            ? apBrowse.activeAlbumTitle || "Apple Photos"
+            : state.currentFolder.split(/[\\/]/).filter(Boolean).pop() || state.currentFolder;
+          setDefaultStartupFolder(state.currentFolder, lbl);
+        }
+      };
+    }
+    if (el.btnPickBrowseFolder) {
+      el.btnPickBrowseFolder.onclick = async () => {
+        const data = await api("/api/fs/pick-folder", {}, "Đang mở thư mục…");
+        if (data.cancelled) return;
+        state.mode = "edit";
+        state.viewMode = "grid";
+        state.checkedIds.clear();
+        if (data.documents && data.documents.length) {
+          state.checkedIds.add(data.documents[0].id);
+          state.lastCheckedIdx = 0;
+        }
+        try {
+          if (data.currentFolder) localStorage.setItem("piccrop_last_folder", data.currentFolder);
+        } catch {}
+        applyServerState(data, true);
+        renderFolderTree();
+      };
+    }
+
+    // Sự kiện hộp thoại Apple Photos
+    el.btnCloseApplePhotos.onclick = closeApplePhotosModal;
+    el.btnCancelApplePhotos.onclick = closeApplePhotosModal;
+    el.applePhotosModalBackdrop.onclick = (e) => {
+      if (e.target === el.applePhotosModalBackdrop) closeApplePhotosModal();
+    };
+    el.btnApplePhotosMore.onclick = () => requestAppleAssets(apState.activeAlbumId, apState.assets.length);
+    el.btnAppleOpenSelected.onclick = () => importApplePhotos([...apState.selectedIds], true);
+    el.btnAppleAddSelected.onclick = () => importApplePhotos([...apState.selectedIds], false);
+    el.btnAppleDeleteAssets.onclick = () => {
+      const ids = [...apState.selectedIds];
+      if (!ids.length) return;
+      window.webkit?.messageHandlers?.nativeBridge?.postMessage({
+        action: "applePhotosDeleteAssets",
+        assetIds: ids,
+      });
+    };
+
     // Đóng menu chuột phải khi click ra ngoài
     window.addEventListener("mousedown", (e) => {
       if (!el.imgContextMenu.classList.contains("hidden") && !e.target.closest("#imgContextMenu")) {
@@ -2924,10 +4116,53 @@
     });
 
     el.btnToggleInspector.onclick = () => {
-      el.rightInspector.classList.toggle("collapsed");
-      el.btnToggleInspector.classList.toggle("active", !el.rightInspector.classList.contains("collapsed"));
-      if (state.quadCrop.active) setTimeout(drawQuadCanvas, 60);
+      const nextVisible = el.rightInspector.classList.contains("collapsed");
+      applyInspectorVisibility(nextVisible);
     };
+
+    el.btnToggleInspector.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const currentlyVisible = !el.rightInspector.classList.contains("collapsed");
+      const openVisible = state.settings?.inspectorVisibleOnOpen !== false;
+      const items = [
+        {
+          label: currentlyVisible ? "Ẩn thanh công cụ bên phải" : "Hiện thanh công cụ bên phải",
+          action: () => applyInspectorVisibility(!currentlyVisible),
+        },
+        { sep: true },
+        {
+          label: (openVisible ? "✓ " : "") + "Hiện thanh công cụ bên phải khi mở ứng dụng",
+          action: () => toggleInspectorVisibleOnOpen(),
+        },
+      ];
+      el.imgContextMenu.innerHTML = "";
+      items.forEach((it) => {
+        if (it.sep) {
+          const sep = document.createElement("div");
+          sep.className = "ctx-sep";
+          el.imgContextMenu.appendChild(sep);
+          return;
+        }
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ctx-item";
+        btn.innerHTML = `<span>${escapeHtml(it.label)}</span>`;
+        btn.onclick = (ev) => {
+          ev.stopPropagation();
+          hideContextMenu();
+          it.action();
+        };
+        el.imgContextMenu.appendChild(btn);
+      });
+      el.imgContextMenu.classList.remove("hidden");
+      const menuRect = el.imgContextMenu.getBoundingClientRect();
+      const pad = 10;
+      const x = Math.min(e.clientX, Math.max(pad, window.innerWidth - menuRect.width - pad));
+      const y = Math.min(e.clientY, Math.max(pad, window.innerHeight - menuRect.height - pad));
+      el.imgContextMenu.style.left = `${x}px`;
+      el.imgContextMenu.style.top = `${y}px`;
+    });
 
     el.btnTheme.onclick = () => {
       const root = document.documentElement;
@@ -2973,17 +4208,7 @@
       openPrintToModal();
     };
 
-    // Nhấp vào đường dẫn ở thanh trạng thái dưới cùng để sao chép nhanh
-    el.statusPathWrap.onclick = () => {
-      const doc = currentDoc();
-      if (!doc || !doc.filePath) return;
-      if (navigator.clipboard?.writeText) {
-        navigator.clipboard.writeText(doc.filePath).then(
-          () => showToast("Đã sao chép đường dẫn file."),
-          () => {}
-        );
-      }
-    };
+    // Thanh trạng thái chỉ hiển thị tên file, kích thước file và kích cỡ ảnh (không sao chép đường dẫn)
 
     el.modeSegmented.querySelectorAll(".seg-btn").forEach((btn) => {
       btn.onclick = () => switchMode(btn.dataset.mode);
@@ -3202,6 +4427,14 @@
         return;
       }
 
+      if (!el.applePhotosModalBackdrop.classList.contains("hidden")) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeApplePhotosModal();
+        }
+        return;
+      }
+
       if (!el.aboutModalBackdrop.classList.contains("hidden")) {
         if (e.key === "Escape" || e.key === "Enter") {
           e.preventDefault();
@@ -3285,6 +4518,9 @@
       } else if (mod && keyLow === "d" && !inInput) {
         e.preventDefault();
         el.btnTheme.click();
+      } else if (mod && keyLow === "b" && !inInput) {
+        e.preventDefault();
+        el.btnToggleFolderSidebar?.click();
       } else if (mod && e.key === "\\" && !inInput) {
         e.preventDefault();
         el.btnToggleInspector.click();
@@ -3298,7 +4534,7 @@
       } else if (mod && keyLow === "0") {
         e.preventDefault();
         if (state.viewMode === "grid") {
-          setGridTileSize(230);
+          setGridTileSize(190);
         } else {
           setZoom(1);
         }
@@ -3342,12 +4578,9 @@
         e.preventDefault();
         if (state.mode === "edit" && state.viewMode === "grid") setGridTileSize(state.gridTileSize - 36);
         else adjustZoom(0.84);
-      } else if (mod && (e.key === "Backspace" || e.key === "Delete") && !inInput && !state.quadCrop.active && state.mode === "edit" && state.documents.length) {
+      } else if ((e.key === "Backspace" || e.key === "Delete") && !inInput && !state.quadCrop.active && state.mode === "edit" && state.documents.length) {
         e.preventDefault();
         deleteDocsFromComputer();
-      } else if (!mod && (e.key === "Backspace" || e.key === "Delete") && !inInput && state.mode === "edit" && state.viewMode === "grid" && state.checkedIds.size > 0) {
-        e.preventDefault();
-        deleteCheckedDocs();
       } else if (e.key === "Enter" && state.quadCrop.active) {
         e.preventDefault();
         applyQuadCrop();
@@ -3397,6 +4630,36 @@
     }
   }
 
+  function syncStartupPrefsToNative(inspectorVisibleOnOpen) {
+    if (window.webkit?.messageHandlers?.nativeBridge) {
+      window.webkit.messageHandlers.nativeBridge.postMessage({
+        action: "syncStartupPrefs",
+        inspectorVisibleOnOpen: !!inspectorVisibleOnOpen,
+      });
+    }
+  }
+
+  function applyInspectorVisibility(visible) {
+    const show = !!visible;
+    el.rightInspector.classList.toggle("collapsed", !show);
+    el.btnToggleInspector.classList.toggle("active", show);
+    if (state.quadCrop.active) setTimeout(drawQuadCanvas, 60);
+  }
+
+  async function toggleInspectorVisibleOnOpen() {
+    const next = !(state.settings?.inspectorVisibleOnOpen !== false);
+    try {
+      const data = await api("/api/settings", { inspectorVisibleOnOpen: next });
+      applyServerState(data, true);
+      applyInspectorVisibility(next);
+      syncStartupPrefsToNative(next);
+    } catch (err) {
+      showToast(err.message || "Không lưu được cài đặt thanh công cụ.");
+    }
+  }
+
+  window.__toggleInspectorOnOpen = toggleInspectorVisibleOnOpen;
+
   async function init() {
     setupQuadCanvasEvents();
     setupDragAndDrop();
@@ -3411,6 +4674,10 @@
         state.lastCheckedIdx = selIdx;
       }
       applyServerState(data, false);
+      const showInspector = data.settings?.inspectorVisibleOnOpen !== false;
+      applyInspectorVisibility(showInspector);
+      syncStartupPrefsToNative(showInspector);
+      await initFolderTree(!(data.documents && data.documents.length));
     } catch (_) {}
   }
 

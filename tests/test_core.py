@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 import urllib.request
 
 import cv2
@@ -598,6 +599,71 @@ class TestOfflineDesktopServerAPI(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(folder, "c.png")))
             self.assertEqual(len(trashed_paths), 1)
             self.assertTrue(os.path.isfile(os.path.join(mock_trash_dir, "c.png")))
+
+            # Kiểm tra tích hợp Apple Photos import + export tạm thời để lưu ngược vào Apple Photos
+            ap_src = os.path.join(tmpdir, "ap_sample.png")
+            _make_sample_document_image(180, 220).save(ap_src)
+            st_ap = self._post_json(
+                "/api/apple-photos/import-paths",
+                {"items": [{"path": ap_src, "assetId": "APPLE-ASSET-1", "filename": "IMG_9999.HEIC"}], "replace": True},
+            )
+            self.assertEqual(st_ap["loadedCount"], 1)
+            self.assertEqual(st_ap["documents"][0]["source"], "apple_photos")
+            self.assertEqual(st_ap["documents"][0]["externalId"], "APPLE-ASSET-1")
+            exp_tmp = self._post_json("/api/export-temp-images", {"targetIds": [st_ap["documents"][0]["id"]]})
+            self.assertEqual(len(exp_tmp["paths"]), 1)
+            self.assertTrue(os.path.isfile(exp_tmp["paths"][0]))
+            os.remove(exp_tmp["paths"][0])
+
+            # Kiểm tra API cây thư mục duyệt ảnh trực tiếp kiểu Finder (/api/fs/roots, /api/fs/children, /api/fs/browse)
+            browse_root = os.path.join(tmpdir, "finder_root")
+            browse_sub = os.path.join(browse_root, "sub_album")
+            os.makedirs(browse_sub, exist_ok=True)
+            _make_sample_document_image(140, 180).save(os.path.join(browse_sub, "f1.png"))
+            _make_sample_document_image(140, 180).save(os.path.join(browse_sub, "f2.jpg"))
+
+            roots_res = json.loads(self._get("/api/fs/roots").decode("utf-8"))
+            self.assertIn("favorites", roots_res)
+            ch_res = json.loads(
+                self._get(f"/api/fs/children?path={urllib.request.quote(browse_root)}").decode("utf-8")
+            )
+            self.assertEqual(len(ch_res["folders"]), 1)
+            self.assertEqual(ch_res["folders"][0]["name"], "sub_album")
+
+            br_res = self._post_json("/api/fs/browse", {"path": browse_sub})
+            self.assertEqual(br_res["folderImageCount"], 2)
+            self.assertEqual(br_res["currentFolder"], os.path.abspath(browse_sub))
+            self.assertEqual(len(br_res["documents"]), 2)
+            self.assertGreater(br_res["documents"][0]["fileSize"], 0)
+
+            # Kiểm tra lưu & đọc lại thư mục mặc định + trạng thái thanh công cụ bên phải khi mở ứng dụng
+            mock_cfg_path = os.path.join(tmpdir, "settings.json")
+            with unittest.mock.patch("smart_doc_studio.server._app_settings_path", return_value=mock_cfg_path):
+                st_def = self._post_json(
+                    "/api/settings",
+                    {
+                        "defaultFolder": browse_sub,
+                        "defaultFolderLabel": "sub_album",
+                        "inspectorVisibleOnOpen": False,
+                    },
+                )
+                self.assertEqual(st_def["settings"]["defaultFolder"], os.path.abspath(browse_sub))
+                self.assertFalse(st_def["settings"]["inspectorVisibleOnOpen"])
+                roots_after = json.loads(self._get("/api/fs/roots").decode("utf-8"))
+                self.assertEqual(roots_after["savedDefaultFolder"], os.path.abspath(browse_sub))
+                self.assertEqual(roots_after["savedDefaultFolderLabel"], "sub_album")
+                # Xác nhận đã ghi ra đĩa để giữ sau khi tắt mở lại app
+                with open(mock_cfg_path, "r", encoding="utf-8") as cf:
+                    saved_json = json.load(cf)
+                self.assertEqual(saved_json["defaultFolder"], os.path.abspath(browse_sub))
+                self.assertFalse(saved_json["inspectorVisibleOnOpen"])
+                # Khôi phục lại mặc định
+                st_clr = self._post_json(
+                    "/api/settings",
+                    {"defaultFolder": "", "defaultFolderLabel": "", "inspectorVisibleOnOpen": True},
+                )
+                self.assertIsNone(st_clr["settings"]["defaultFolder"])
+                self.assertTrue(st_clr["settings"]["inspectorVisibleOnOpen"])
 
 
 class TestVisionAICrop(unittest.TestCase):
