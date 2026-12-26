@@ -83,6 +83,10 @@ html[data-theme="dark"] {
   margin: 0;
   padding: 0;
   user-select: none;
+  -webkit-font-smoothing: auto;
+}
+
+html[data-theme="dark"] * {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -93,7 +97,7 @@ html, body {
   overflow: hidden;
   overscroll-behavior: none;
   font-family: var(--font-sans);
-  font-weight: 400;
+  font-weight: 450;
   font-size: 13px;
   color: var(--text-primary);
   background: var(--bg-base);
@@ -420,32 +424,6 @@ html.native-macos body {
   overflow: hidden;
 }
 
-.status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--green);
-  flex-shrink: 0;
-}
-
-.status-dot.dirty {
-  background: var(--amber);
-}
-
-.pill-title {
-  font-weight: 400;
-  font-size: 12.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pill-meta {
-  font-size: 11.5px;
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
-
 /* Main Workspace 3-Column Floating Layout */
 .workspace {
   display: flex;
@@ -553,14 +531,6 @@ html.native-macos body {
   font-size: 11.2px;
 }
 
-.inspector .pdf-summary {
-  font-size: 11.7px;
-}
-
-.inspector .pdf-pick-name {
-  font-size: 11.2px;
-}
-
 .inspector .multi-select-banner {
   font-size: 11.7px;
   padding: 6px 9px;
@@ -592,16 +562,6 @@ html.native-macos body {
   font-weight: 500;
   letter-spacing: 0.06em;
   color: var(--text-tertiary);
-}
-
-/* Left Queue List */
-.queue-list {
-  flex: 1;
-  overflow-y: auto;
-  padding: 2px 8px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
 }
 
 .mini-icon-btn {
@@ -738,13 +698,12 @@ html.native-macos body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0;
+  padding: 5px;
+  overflow: visible;
   background: transparent;
   border: none;
   box-shadow: none;
   cursor: pointer;
-  content-visibility: auto;
-  contain-intrinsic-size: 200px 200px;
   transition: opacity 0.18s ease;
 }
 
@@ -792,22 +751,23 @@ html[data-theme="dark"] .photo-card:hover .photo-thumb-box {
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.20), 0 6px 18px rgba(0, 0, 0, 0.48);
 }
 
-/* Viền xanh chọn ảnh ôm sát đúng khung hình dọc / ngang giống Apple Photos */
+/* Viền xanh chọn ảnh ôm trọn 4 cạnh & 4 góc đúng khung hình dọc / ngang giống Apple Photos */
 .photo-card.selected {
   z-index: 2;
 }
 
 .photo-card.selected .photo-thumb-box {
-  box-shadow: 0 0 0 3px var(--accent), 0 6px 18px rgba(0, 122, 255, 0.24);
+  box-shadow:
+    0 0 0 2px #ffffff,
+    0 0 0 5px var(--accent),
+    0 6px 18px rgba(0, 122, 255, 0.24);
 }
 
-.photo-card.selected .photo-thumb-box::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 7px;
-  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.85);
-  pointer-events: none;
+html[data-theme="dark"] .photo-card.selected .photo-thumb-box {
+  box-shadow:
+    0 0 0 2px #101115,
+    0 0 0 5px var(--accent),
+    0 6px 18px rgba(10, 132, 255, 0.34);
 }
 
 .photo-thumb-img {
@@ -878,85 +838,6 @@ html[data-theme="dark"] .photo-card:hover .photo-thumb-box {
 
 .compact-modal {
   max-width: 420px;
-}
-
-/* Bộ chọn ảnh ghép trong Inspector */
-.pdf-pick-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.pdf-image-picker {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  max-height: 184px;
-  overflow-y: auto;
-  padding: 2px 2px 4px 0;
-}
-
-.pdf-pick-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 8px;
-  border-radius: 10px;
-  border: 1px solid var(--divider);
-  background: var(--control-bg);
-  cursor: pointer;
-  transition: background 0.14s ease, border-color 0.14s ease;
-}
-
-.pdf-pick-row:hover {
-  background: var(--control-hover);
-}
-
-.pdf-pick-row.picked {
-  background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
-}
-
-.pdf-pick-chk {
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  border: 1.8px solid var(--text-tertiary);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  font-weight: 500;
-  color: transparent;
-  flex-shrink: 0;
-  transition: all 0.14s ease;
-}
-
-.pdf-pick-row.picked .pdf-pick-chk {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #ffffff;
-}
-
-.pdf-pick-thumb {
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  object-fit: cover;
-  background: #ffffff;
-  border: 1px solid var(--divider);
-  flex-shrink: 0;
-}
-
-.pdf-pick-name {
-  font-size: 11.5px;
-  font-weight: 400;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-  flex: 1;
 }
 
 /* Menu chuột phải phong cách macOS 27 Liquid Glass */
@@ -1031,81 +912,6 @@ html[data-theme="dark"] .ctx-menu {
   height: 1px;
   background: var(--divider);
   margin: 4px 6px;
-}
-
-.card-hover-actions {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  display: flex;
-  gap: 4px;
-  opacity: 0;
-  transition: opacity 0.16s ease;
-}
-
-.photo-card:hover .card-hover-actions,
-.photo-card.selected .card-hover-actions {
-  opacity: 1;
-}
-
-.card-mini-btn {
-  width: 24px;
-  height: 24px;
-  border-radius: 999px;
-  border: none;
-  background: rgba(255, 255, 255, 0.90);
-  color: #15171c;
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
-  transition: transform 0.12s ease, background 0.12s ease;
-}
-
-.card-mini-btn:hover {
-  transform: scale(1.08);
-  background: #ffffff;
-}
-
-.card-mini-btn.del:hover {
-  background: var(--danger);
-  color: #ffffff;
-}
-
-.photo-card-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  margin-top: 9px;
-  padding: 0 2px;
-  min-width: 0;
-}
-
-.photo-card-title {
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-  flex: 1;
-}
-
-.photo-card-dims {
-  font-size: 10.5px;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.dock-zoom-slider {
-  width: 96px;
-  margin: 0 4px;
 }
 
 /* Image / PDF Viewer — Kiểu xem đơn tối giản Apple Photos macOS */
@@ -1350,6 +1156,16 @@ html[data-theme="dark"] .ctx-menu {
   color: #e5484d;
 }
 
+.print-icon-merge {
+  background: color-mix(in srgb, #239b42 15%, transparent);
+  color: #239b42;
+}
+
+.print-icon-skip {
+  background: color-mix(in srgb, #64748b 16%, transparent);
+  color: var(--text-secondary);
+}
+
 .print-option-text {
   display: flex;
   flex-direction: column;
@@ -1430,34 +1246,6 @@ html[data-theme="dark"] .ctx-menu {
   padding: 10px 10px 16px;
 }
 
-.pdf-order-page-tag {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--text-tertiary);
-  letter-spacing: 0.03em;
-  margin-top: 4px;
-  cursor: pointer;
-}
-
-.pdf-order-page-tag:first-child {
-  margin-top: 0;
-}
-
-.pdf-order-page-tag.active {
-  color: var(--accent);
-}
-
-.pdf-order-page-tag::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--divider);
-}
-
 .pdf-order-item {
   position: relative;
   display: flex;
@@ -1480,14 +1268,6 @@ html[data-theme="dark"] .ctx-menu {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent-soft) 45%, var(--glass-bg-strong));
   box-shadow: 0 0 0 2.5px var(--accent-soft), 0 8px 18px rgba(0, 122, 255, 0.18);
-}
-
-.pdf-order-item.excluded {
-  opacity: 0.52;
-}
-
-.pdf-order-item.excluded:hover {
-  opacity: 0.85;
 }
 
 .pdf-order-item.drag-over {
@@ -1563,18 +1343,6 @@ html[data-theme="dark"] .photo-thumb-img {
     linear-gradient(-45deg, rgba(255, 255, 255, 0.09) 25%, transparent 25%),
     linear-gradient(45deg, transparent 75%, rgba(255, 255, 255, 0.09) 75%),
     linear-gradient(-45deg, transparent 75%, rgba(255, 255, 255, 0.09) 75%);
-}
-
-.remove-bg-btn {
-  margin-top: 6px;
-  background: color-mix(in srgb, var(--control-bg) 92%, var(--accent-soft)) !important;
-  color: var(--text-primary) !important;
-  border: 1px solid var(--divider) !important;
-}
-
-.remove-bg-btn:hover:not(:disabled) {
-  background: var(--control-hover) !important;
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--divider)) !important;
 }
 
 html[data-theme="dark"] .pdf-order-thumb-box {
@@ -2602,80 +2370,7 @@ html[data-theme="dark"] .viewer-wrap.apple-photos-single {
   background: rgba(128, 134, 148, 0.45);
 }
 
-/* Vision AI Status Card & macOS 27 Liquid Glass Modal Sheet */
-.ai-pill-btn.ai-on {
-  background: linear-gradient(135deg, rgba(0, 122, 255, 0.16), rgba(147, 51, 234, 0.16));
-  color: var(--accent);
-  font-weight: 400;
-}
-
-.ai-status-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 11px;
-  border-radius: 14px;
-  background: var(--control-bg);
-  border: 1px solid var(--divider);
-  overflow: hidden;
-}
-
-.ai-status-card.ai-active {
-  background: linear-gradient(135deg, rgba(0, 122, 255, 0.11), rgba(147, 51, 234, 0.10));
-  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
-}
-
-.ai-status-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
-}
-
-.ai-status-text {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-}
-
-.ai-cfg-btn {
-  white-space: nowrap;
-  flex-shrink: 0;
-  padding: 0 11px;
-}
-
-.ai-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--text-tertiary);
-  flex-shrink: 0;
-}
-
-.ai-dot.active {
-  background: var(--green);
-  box-shadow: 0 0 10px rgba(48, 209, 88, 0.65);
-}
-
-.ai-status-title {
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ai-status-sub {
-  font-size: 10.5px;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
+/* macOS 27 Liquid Glass Modal Sheet */
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -2731,42 +2426,6 @@ html[data-theme="dark"] .viewer-wrap.apple-photos-single {
   gap: 14px;
 }
 
-.modal-highlight-row {
-  padding: 11px 13px;
-  border-radius: 15px;
-  background: var(--control-bg);
-  border: 1px solid var(--divider);
-}
-
-.modal-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.field-label-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.field-label {
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--text-primary);
-}
-
-.field-hint {
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-
-.input-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
 .mac-input {
   width: 100%;
   height: 36px;
@@ -2785,16 +2444,6 @@ html[data-theme="dark"] .viewer-wrap.apple-photos-single {
 .mac-input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-.provider-seg {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-  padding: 3px;
-  border-radius: 13px;
-  background: var(--control-bg);
-  border: 1px solid var(--divider);
 }
 
 .modal-footer {
@@ -3044,109 +2693,19 @@ body.resizing-sidebar {
   gap: 1px;
 }
 
-/* Thanh tác vụ nhỏ gọn phía trên lưới ảnh (không hiển thị đường dẫn) */
-.folder-bar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  padding: 0 2px 8px;
-  margin-bottom: 8px;
-  border-bottom: 1px solid var(--divider);
-}
-
-.folder-bar.hidden {
-  display: none;
-}
-
-.folder-bar-right {
+.ft-star-badge {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.folder-count-badge {
-  font-size: 11.5px;
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.default-folder-btn {
-  height: 24px;
-  padding: 0 9px;
-  border-radius: 999px;
-  border: 1px solid var(--divider);
-  background: var(--control-bg);
-  color: var(--text-secondary);
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 400;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
-}
-
-.default-folder-btn:hover {
-  background: var(--control-hover);
-  color: var(--text-primary);
-}
-
-.default-folder-btn.active {
-  background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+  justify-content: center;
   color: var(--accent);
-}
-
-.ft-star-badge {
-  font-size: 11px;
-  color: var(--amber);
   flex-shrink: 0;
   margin-left: 2px;
 }
 
-/* Thanh tìm kiếm thư mục & file kiểu Finder ở đầu sidebar */
-.fs-search-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-  margin: 6px 8px 4px;
-  flex-shrink: 0;
-}
-
-.fs-search-icon {
-  position: absolute;
-  left: 9px;
-  width: 13px;
-  height: 13px;
-  color: var(--text-tertiary);
-  pointer-events: none;
-}
-
-.fs-search-input {
-  width: 100%;
-  height: 28px;
-  padding: 0 26px 0 28px;
-  border-radius: 8px;
-  border: 1px solid var(--divider);
-  background: var(--control-bg);
-  color: var(--text-primary);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 400;
-  outline: none;
-  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
-}
-
-.fs-search-input::placeholder {
-  color: var(--text-tertiary);
-}
-
-.fs-search-input:focus {
-  border-color: var(--accent);
-  background: var(--glass-strong);
-  box-shadow: 0 0 0 2.5px var(--accent-soft);
+.ft-star-badge svg {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
 }
 
 .fs-search-clear {
@@ -3416,28 +2975,6 @@ html[data-theme="dark"] .sidebar-circle-btn.sidebar-toggle-pill:hover {
   background: rgba(62, 65, 76, 0.94);
 }
 
-/* Thanh tìm kiếm gọn trong sidebar */
-.folder-sidebar .fs-search-wrap {
-  margin: 2px 10px 6px;
-}
-
-.folder-sidebar .fs-search-input {
-  height: 28px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.045);
-  border: 1px solid transparent;
-  font-size: 12px;
-}
-
-html[data-theme="dark"] .folder-sidebar .fs-search-input {
-  background: rgba(255, 255, 255, 0.07);
-}
-
-.folder-sidebar .fs-search-input:focus {
-  background: var(--pill-bg);
-  border-color: var(--accent);
-}
-
 /* Tiêu đề nhóm sentence-case mảnh dịu giống ảnh mẫu (Pinned, Albums, Sharing, Utilities) */
 .folder-sidebar .ft-section-title {
   text-transform: none;
@@ -3682,4 +3219,925 @@ html.native-macos .floating-panel.pdf-order-sidebar {
   bottom: 14px;
   width: 32px;
   height: 32px;
+}
+
+/* ==========================================================================
+   Apple Photos macOS 27 Library Topbar (Title + Zoom -/+ + Mode + Tools + Search Pill)
+   ========================================================================== */
+
+.topbar-grid-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+.topbar-left-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.topbar-folder-heading {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.topbar-folder-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+  letter-spacing: -0.01em;
+}
+
+.topbar-folder-sub {
+  font-size: 11px;
+  font-weight: 400;
+  color: #8e8e93;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.topbar-mid-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.grid-zoom-pill {
+  height: 32px;
+  padding: 0 4px;
+  gap: 1px;
+}
+
+.grid-zoom-pill .single-pill-icon {
+  width: 26px;
+  height: 26px;
+  font-size: 15px;
+  font-weight: 400;
+}
+
+.grid-zoom-pill.hidden {
+  display: none;
+}
+
+.topbar-mid-group .segmented-shell {
+  height: 32px;
+  padding: 2px;
+}
+
+.topbar-mid-group .seg-btn {
+  height: 26px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+
+.topbar-right-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.topbar-pill-compact {
+  height: 32px;
+  padding: 0 5px;
+  gap: 2px;
+}
+
+.topbar-pill-compact .single-pill-icon {
+  width: 28px;
+  height: 28px;
+}
+
+.topbar-pill-compact .single-pill-icon:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+
+.topbar-pill-compact .single-pill-icon.star-active {
+  color: var(--accent);
+}
+
+.topbar-pill-compact .single-pill-icon.star-active svg {
+  fill: var(--accent);
+}
+
+.pill-btn.sm-pill {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+/* Ô tìm kiếm trên cùng cột cây thư mục bên trái */
+.sidebar-search-wrap {
+  position: relative;
+  margin: 2px 10px 8px;
+  flex-shrink: 0;
+  z-index: 40;
+}
+
+.sidebar-search-pill {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 7px 0 9px;
+  gap: 6px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.055);
+  border: 1px solid rgba(0, 0, 0, 0.04);
+  transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+html[data-theme="dark"] .sidebar-search-pill {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+.sidebar-search-pill:focus-within {
+  background: var(--pill-bg);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2.5px var(--accent-soft);
+}
+
+.topbar-search-icon {
+  width: 13.5px;
+  height: 13.5px;
+  color: #6e6e73;
+  flex-shrink: 0;
+}
+
+.topbar-search-input {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  outline: none;
+}
+
+.topbar-search-input::placeholder {
+  color: #8e8e93;
+  font-weight: 450;
+}
+
+.sidebar-search-pill .fs-search-clear {
+  position: static;
+  flex-shrink: 0;
+}
+
+/* Popover kết quả tìm kiếm thả xuống gọn gàng ngay bên dưới ô tìm kiếm trong sidebar */
+.search-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  max-height: min(460px, calc(100vh - 130px));
+  overflow-y: auto;
+  border-radius: 12px;
+  padding: 6px;
+  z-index: 60;
+  background: var(--pill-bg);
+  border: 1px solid var(--pill-border);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+html[data-theme="dark"] .search-popover {
+  background: rgba(30, 32, 39, 0.96);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+}
+
+.search-popover.hidden {
+  display: none;
+}
+
+.search-popover .ft-section-title {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: #6e6e73;
+  padding: 6px 8px 3px;
+}
+
+.search-popover .ft-search-row.kbd-active {
+  background: var(--accent-soft);
+}
+
+/* Tô màu thư mục: chỉ tô màu biểu tượng (icon) và tên thư mục, giữ nền sạch */
+.folder-sidebar .ft-row[data-folder-color="red"]    { --fc: #e53935; }
+.folder-sidebar .ft-row[data-folder-color="orange"] { --fc: #ef6c00; }
+.folder-sidebar .ft-row[data-folder-color="yellow"] { --fc: #c28e00; }
+.folder-sidebar .ft-row[data-folder-color="green"]  { --fc: #239b42; }
+.folder-sidebar .ft-row[data-folder-color="blue"]   { --fc: #007aff; }
+.folder-sidebar .ft-row[data-folder-color="purple"] { --fc: #9a40ce; }
+.folder-sidebar .ft-row[data-folder-color="pink"]   { --fc: #e91e63; }
+.folder-sidebar .ft-row[data-folder-color="gray"]   { --fc: #75757a; }
+
+html[data-theme="dark"] .folder-sidebar .ft-row[data-folder-color="yellow"] { --fc: #ffd43b; }
+html[data-theme="dark"] .folder-sidebar .ft-row[data-folder-color="orange"] { --fc: #ff9f1a; }
+html[data-theme="dark"] .folder-sidebar .ft-row[data-folder-color="green"]  { --fc: #34d058; }
+html[data-theme="dark"] .folder-sidebar .ft-row[data-folder-color="purple"] { --fc: #bf6ef0; }
+html[data-theme="dark"] .folder-sidebar .ft-row[data-folder-color="pink"]   { --fc: #ff4d79; }
+
+.folder-sidebar .ft-row.has-folder-color .ft-icon {
+  color: var(--fc) !important;
+  fill: color-mix(in srgb, var(--fc) 22%, transparent);
+}
+
+.folder-sidebar .ft-row.has-folder-color .ft-label {
+  color: var(--fc) !important;
+}
+
+/* Hiệu ứng thư mục đang bị Cắt (Di chuyển) & kéo thả sắp xếp mục Yêu thích */
+.folder-sidebar .ft-row.is-cut {
+  opacity: 0.48;
+}
+
+.folder-sidebar .ft-row.fav-dragging {
+  opacity: 0.42;
+}
+
+.folder-sidebar .ft-row.fav-drag-over-top {
+  box-shadow: inset 0 2px 0 0 var(--accent);
+}
+
+.folder-sidebar .ft-row.fav-drag-over-bottom {
+  box-shadow: inset 0 -2px 0 0 var(--accent);
+}
+
+/* Hiệu ứng nhấp nháy nhẹ khi mở kết quả tìm kiếm và định vị tới đúng thư mục trên cây */
+@keyframes ftRevealPulse {
+  0%   { box-shadow: 0 0 0 2px var(--accent); }
+  70%  { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+
+.folder-sidebar .ft-row.just-revealed {
+  animation: ftRevealPulse 1.1s ease-out;
+}
+
+/* Hàng bảng chọn màu thư mục trong menu chuột phải */
+.ctx-color-section {
+  padding: 5px 10px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ctx-color-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.ctx-color-swatches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ctx-color-swatch {
+  width: 17px;
+  height: 17px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(0, 0, 0, 0.14);
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+html[data-theme="dark"] .ctx-color-swatch {
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.ctx-color-swatch:hover {
+  transform: scale(1.18);
+}
+
+.ctx-color-swatch.selected {
+  box-shadow: 0 0 0 2px var(--pill-bg), 0 0 0 3.5px var(--text-primary);
+}
+
+.ctx-color-swatch.swatch-reset {
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.ctx-color-swatch.swatch-reset:hover {
+  background: var(--control-hover);
+  color: var(--text-primary);
+}
+
+.folder-tree-scroll:focus {
+  outline: none;
+}
+
+.grid-wrap {
+  padding: 6px 16px 22px;
+}
+
+.photo-grid {
+  --grid-tile: 196px;
+  column-gap: 16px;
+  row-gap: 14px;
+  padding: 2px 2px 16px;
+}
+
+/* ==========================================================================
+   Độ đậm chữ chuẩn Apple Photos macOS 27 (rõ nét, đậm vừa phải)
+   ========================================================================== */
+
+.topbar-folder-name {
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.topbar-folder-sub,
+.single-counter-sub {
+  font-weight: 500;
+  color: #6e6e73;
+}
+
+html[data-theme="dark"] .topbar-folder-sub,
+html[data-theme="dark"] .single-counter-sub {
+  color: var(--text-secondary);
+}
+
+.folder-sidebar .ft-section-title,
+.search-popover .ft-section-title {
+  font-weight: 600;
+  color: #6e6e73;
+}
+
+html[data-theme="dark"] .folder-sidebar .ft-section-title,
+html[data-theme="dark"] .search-popover .ft-section-title {
+  color: var(--text-tertiary);
+}
+
+.folder-sidebar .ft-row {
+  font-weight: 500;
+}
+
+.folder-sidebar .ft-row.active {
+  font-weight: 600;
+}
+
+.seg-btn {
+  font-weight: 500;
+}
+
+.seg-btn.active {
+  font-weight: 600;
+}
+
+.pill-btn,
+.soft-btn,
+.win-menu-btn,
+.ctx-item,
+.single-edit-pill,
+.ft-search-name,
+.topbar-search-input,
+.status-bar,
+.toggle-row,
+.field-row,
+.slider-head,
+.sub-label,
+.mac-select,
+.mini-seg-btn,
+.pdf-page-label,
+.pdf-rem-hdr-btn,
+.pdf-add-hdr-btn,
+.mini-text-btn,
+.multi-select-banner,
+.danger-pill-btn {
+  font-weight: 500;
+}
+
+.accent-pill-btn,
+.primary-glass-btn,
+.modal-header h2,
+.panel-heading,
+.insp-label,
+.single-date-title,
+.layout-card strong,
+.print-option-text strong,
+.empty-glass h1,
+.folder-empty-title,
+.pdf-order-count {
+  font-weight: 600;
+}
+
+/* Hiệu ứng highlight khi thả mục từ lưới ảnh / Dropover vào thư mục trên cây bên trái */
+.folder-sidebar .ft-row.drop-target-hover {
+  background: var(--accent-soft) !important;
+  box-shadow: inset 0 0 0 2px var(--accent) !important;
+}
+
+.dropover-folder-icon {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  color: #3399ff;
+  fill: rgba(51, 153, 255, 0.24);
+}
+
+.dropover-file-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+  background: #64748b;
+  text-transform: uppercase;
+}
+
+/* ==========================================================================
+   Vùng Kệ Dropover nổi (Tự phóng to mượt khi rê chuột hoặc kéo thả file tới)
+   ========================================================================== */
+
+.dropover-shelf {
+  position: absolute;
+  right: 18px;
+  bottom: 16px;
+  z-index: 48;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  pointer-events: auto;
+}
+
+.dropover-shelf.hidden {
+  display: none;
+}
+
+.dropover-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--pill-bg);
+  border: 1px solid var(--pill-border);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14), 0 1px 4px rgba(15, 23, 42, 0.08);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.24s var(--ease-spring), opacity 0.18s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.dropover-shelf.has-items .dropover-pill {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--pill-border));
+}
+
+.dropover-shelf.drag-hint .dropover-pill {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 10px 28px rgba(0, 122, 255, 0.22);
+  transform: scale(1.06);
+}
+
+.dropover-shelf.expanded .dropover-pill {
+  opacity: 0;
+  transform: scale(0.86);
+  pointer-events: none;
+  position: absolute;
+  bottom: 0;
+  right: 0;
+}
+
+.dropover-pill-icon {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.dropover-badge {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.dropover-badge.hidden {
+  display: none;
+}
+
+.dropover-panel {
+  width: 396px;
+  max-width: calc(100vw - 260px);
+  max-height: 420px;
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--pill-bg);
+  border: 1px solid var(--pill-border);
+  box-shadow: 0 20px 54px rgba(15, 23, 42, 0.22), 0 4px 14px rgba(15, 23, 42, 0.10);
+  transform-origin: bottom right;
+  opacity: 0;
+  transform: scale(0.72) translateY(10px);
+  pointer-events: none;
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  transition: transform 0.26s var(--ease-spring), opacity 0.2s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+html[data-theme="dark"] .dropover-panel {
+  background: rgba(30, 32, 40, 0.94);
+  box-shadow: 0 22px 58px rgba(0, 0, 0, 0.6);
+}
+
+.dropover-shelf.expanded .dropover-panel {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  pointer-events: auto;
+  position: relative;
+}
+
+.dropover-shelf.drag-over .dropover-panel {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 20px 54px rgba(0, 122, 255, 0.22);
+}
+
+.dropover-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.dropover-head-left {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.dropover-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.dropover-meta {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dropover-head-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.dropover-head-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.dropover-head-btn:hover {
+  background: var(--control-hover);
+  color: var(--text-primary);
+}
+
+.dropover-head-btn.danger {
+  color: var(--danger);
+}
+
+.dropover-head-btn.danger:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.dropover-head-btn.pin-btn {
+  width: 24px;
+  padding: 0;
+}
+
+.dropover-head-btn.pinned {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.dropover-head-btn.hidden {
+  display: none;
+}
+
+.dropover-items {
+  flex: 1;
+  min-height: 110px;
+  max-height: 278px;
+  overflow-y: auto;
+  padding: 10px 11px;
+}
+
+.dropover-items.is-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  align-items: center;
+  justify-items: center;
+  align-content: start;
+}
+
+.dropover-empty {
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 42%, var(--divider));
+  border-radius: 12px;
+  padding: 24px 16px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--accent-soft) 28%, transparent);
+}
+
+/* Thẻ dạng lưới kiểu Apple Photos trong kệ Dropover */
+.dropover-card {
+  --ar: 1;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  overflow: visible;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.dropover-card:active {
+  cursor: grabbing;
+}
+
+.dropover-thumb-box {
+  position: relative;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: var(--ar);
+  border-radius: 7px;
+  overflow: hidden;
+  background: transparent;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 1px 4px rgba(0, 0, 0, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.2s var(--ease-spring), box-shadow 0.16s var(--ease-spring);
+}
+
+.dropover-card.is-portrait .dropover-thumb-box {
+  height: 100%;
+  width: auto;
+}
+
+.dropover-card.is-landscape .dropover-thumb-box {
+  width: 100%;
+  height: auto;
+}
+
+html[data-theme="dark"] .dropover-thumb-box {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 2px 8px rgba(0, 0, 0, 0.36);
+}
+
+.dropover-card:hover .dropover-thumb-box {
+  transform: scale(1.025);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12), 0 5px 14px rgba(15, 23, 42, 0.14);
+}
+
+.dropover-card.selected {
+  z-index: 2;
+}
+
+.dropover-card.selected .dropover-thumb-box {
+  box-shadow:
+    0 0 0 2px #ffffff,
+    0 0 0 4.5px var(--accent),
+    0 5px 14px rgba(0, 122, 255, 0.24);
+}
+
+html[data-theme="dark"] .dropover-card.selected .dropover-thumb-box {
+  box-shadow:
+    0 0 0 2px #1e2028,
+    0 0 0 4.5px var(--accent),
+    0 5px 14px rgba(10, 132, 255, 0.34);
+}
+
+.dropover-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Thẻ thư mục / file không phải ảnh trong lưới Dropover */
+.dropover-card.is-non-image .dropover-thumb-box {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 7px 8px;
+  background: var(--control-bg);
+}
+
+.dropover-nonimg-name {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-primary);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+.dropover-check {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  z-index: 3;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.92);
+  background: rgba(15, 23, 42, 0.32);
+  color: transparent;
+  font-size: 10.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.dropover-card:hover .dropover-check {
+  opacity: 0.9;
+}
+
+.dropover-card.selected .dropover-check {
+  opacity: 1;
+  background: var(--accent);
+  border-color: #ffffff;
+  color: #ffffff;
+}
+
+.dropover-card-remove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 3;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  background: rgba(15, 23, 42, 0.62);
+  color: #ffffff;
+  font-size: 10.5px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease, transform 0.12s ease;
+}
+
+.dropover-card:hover .dropover-card-remove {
+  opacity: 1;
+}
+
+.dropover-card-remove:hover {
+  background: var(--danger);
+  border-color: var(--danger);
+  transform: scale(1.08);
+}
+
+.dropover-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--divider);
+}
+
+.dropover-actions.hidden {
+  display: none;
+}
+
+.dropover-act-btn {
+  flex: 1;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--divider);
+  background: var(--control-bg);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.dropover-act-btn:hover {
+  background: var(--control-hover);
+}
+
+.dropover-act-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.dropover-act-btn.primary:hover {
+  background: var(--accent-hover);
+}
+
+.dropover-act-btn.icon-only {
+  flex: 0 0 32px;
+  padding: 0;
+}
+
+.dropover-act-btn.icon-only svg {
+  width: 14px;
+  height: 14px;
 }

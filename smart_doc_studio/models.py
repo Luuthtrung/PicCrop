@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import gc
+import hashlib
 import os
 import shutil
 import tempfile
@@ -147,6 +148,14 @@ class SessionImageStore:
             shutil.rmtree(tdir, ignore_errors=True)
 
 
+def _image_digest(img: Image.Image) -> bytes:
+    """Băm nhanh nội dung pixel (Blake2b C-speed) để nhận diện chính xác ảnh đã quay về đúng ảnh gốc."""
+    h = hashlib.blake2b(digest_size=16)
+    h.update(f"{img.mode}:{img.size[0]}x{img.size[1]}:".encode("ascii"))
+    h.update(img.tobytes())
+    return h.digest()
+
+
 # Kho dùng chung cho phiên hiện tại
 _DEFAULT_STORE = SessionImageStore()
 
@@ -169,6 +178,10 @@ class ImageDocument:
     doc_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     version: int = 1
     dirty: bool = False
+    _saved_ref: str = field(default="", repr=False)
+    _saved_size: Tuple[int, int] = field(default=(0, 0), repr=False)
+    _orig_hash: Optional[bytes] = field(default=None, repr=False)
+    _saved_hash: Optional[bytes] = field(default=None, repr=False)
     undo_stack: List[HistoryEntry] = field(default_factory=list)
     redo_stack: List[HistoryEntry] = field(default_factory=list)
     jpeg_quality: int = 100
@@ -178,11 +191,17 @@ class ImageDocument:
     _pre_doc_ref: Optional[str] = None
     auto_tuned: bool = False
     _pre_tune_ref: Optional[str] = None
-    source: str = "local"  # "local" | "apple_photos" | "google_photos"
+    source: str = "local"
     external_id: Optional[str] = None
     hydrated: bool = True
     file_size: Optional[int] = None
     modified_at: Optional[float] = None
+
+    def __post_init__(self) -> None:
+        if not self._saved_ref:
+            self._saved_ref = self._orig_ref
+        if self._saved_size == (0, 0):
+            self._saved_size = self._orig_size
 
     @classmethod
     def from_file(
@@ -316,11 +335,21 @@ class ImageDocument:
 
     @property
     def original(self) -> Image.Image:
-        return self._store.get(self._orig_ref)
+        img = self._store.get(self._orig_ref)
+        if self._orig_size == (0, 0):
+            self._orig_size = img.size
+            if self._curr_ref == self._orig_ref and self._curr_size == (0, 0):
+                self._curr_size = img.size
+        return img
 
     @property
     def current(self) -> Image.Image:
-        return self._store.get(self._curr_ref)
+        img = self._store.get(self._curr_ref)
+        if self._curr_size == (0, 0):
+            self._curr_size = img.size
+            if self._curr_ref == self._orig_ref and self._orig_size == (0, 0):
+                self._orig_size = img.size
+        return img
 
     @property
     def pre_doc_image(self) -> Optional[Image.Image]:
@@ -338,6 +367,8 @@ class ImageDocument:
 
     def _referenced_refs(self) -> set[str]:
         refs = {self._orig_ref, self._curr_ref}
+        if self._saved_ref:
+            refs.add(self._saved_ref)
         if self._pre_doc_ref:
             refs.add(self._pre_doc_ref)
         if self._pre_tune_ref:
@@ -378,6 +409,8 @@ class ImageDocument:
         new_ref = self._store.materialize_external(old_ref)
         if new_ref != old_ref:
             self._orig_ref = new_ref
+            if self._saved_ref == old_ref:
+                self._saved_ref = new_ref
             if self._curr_ref == old_ref:
                 self._curr_ref = new_ref
             if self._pre_doc_ref == old_ref:
@@ -408,6 +441,34 @@ class ImageDocument:
             ]
             self._store.release(old_ref)
 
+    def _get_orig_hash(self) -> bytes:
+        if self._orig_hash is None:
+            orig_img = self.original
+            orig_norm = orig_img.convert("RGBA") if orig_img.mode == "RGBA" else orig_img.convert("RGB")
+            self._orig_hash = _image_digest(orig_norm)
+        return self._orig_hash
+
+    def _get_saved_hash(self) -> bytes:
+        if self._saved_ref == self._orig_ref:
+            return self._get_orig_hash()
+        if self._saved_hash is None:
+            sv_img = self._store.get(self._saved_ref)
+            sv_norm = sv_img.convert("RGBA") if sv_img.mode == "RGBA" else sv_img.convert("RGB")
+            self._saved_hash = _image_digest(sv_norm)
+        return self._saved_hash
+
+    def _sync_dirty_flag(self) -> None:
+        if self._curr_ref == self._orig_ref:
+            self.dirty = False
+            self.auto_cropped = False
+            if self._curr_size == (0, 0) and self._orig_size != (0, 0):
+                self._curr_size = self._orig_size
+            return
+        if self._curr_ref == self._saved_ref:
+            self.dirty = False
+            return
+        self.dirty = True
+
     def apply_edit(
         self,
         new_image: Image.Image,
@@ -419,8 +480,11 @@ class ImageDocument:
         new_auto_tuned: bool = False,
         new_pre_tune_image: Optional[Image.Image] = None,
     ) -> None:
-        """Lưu tham chiếu lịch sử vào Undo stack và cập nhật ảnh mới (tiết kiệm RAM)."""
+        """Lưu tham chiếu lịch sử vào Undo stack và cập nhật ảnh mới (tiết kiệm RAM, tự nhận diện khi trùng lại ảnh gốc)."""
         orphans: List[Optional[str]] = []
+        # Đảm bảo snapshot ban đầu có đúng kích thước nếu ảnh trước đó mở kiểu lazy
+        if self._curr_size == (0, 0) and self._orig_size != (0, 0) and self._curr_ref == self._orig_ref:
+            self._curr_size = self._orig_size
         self.undo_stack.append(self._snapshot())
         if len(self.undo_stack) > MAX_HISTORY:
             dropped = self.undo_stack.pop(0)
@@ -430,7 +494,31 @@ class ImageDocument:
         self.redo_stack.clear()
 
         stored = new_image.convert("RGBA") if new_image.mode == "RGBA" else new_image.convert("RGB")
-        self._curr_ref = self._store.put(stored)
+        # Nếu ảnh sau thao tác khớp hoàn toàn từng pixel với ảnh gốc (VD: tắt Tối ưu ảnh, tắt Tài liệu, lật 2 lần, xoay 4 lần)
+        # -> tái sử dụng thẳng _orig_ref và bỏ đánh dấu đã chỉnh sửa!
+        matched_ref: Optional[str] = None
+        if self._orig_size == (0, 0):
+            _ = self.original
+            if self._saved_ref == self._orig_ref:
+                self._saved_size = self._orig_size
+        new_digest: Optional[bytes] = None
+        if stored.size == self._orig_size:
+            new_digest = _image_digest(stored)
+            if new_digest == self._get_orig_hash():
+                matched_ref = self._orig_ref
+        if matched_ref is None and self._saved_ref != self._orig_ref and stored.size == self._saved_size:
+            try:
+                if new_digest is None:
+                    new_digest = _image_digest(stored)
+                if new_digest == self._get_saved_hash():
+                    matched_ref = self._saved_ref
+            except Exception:
+                pass
+
+        if matched_ref is not None:
+            self._curr_ref = matched_ref
+        else:
+            self._curr_ref = self._store.put(stored)
         self._curr_size = stored.size
 
         if keep_doc_mode:
@@ -451,7 +539,7 @@ class ImageDocument:
             self.auto_tuned = new_auto_tuned
             self._pre_tune_ref = self._store.put(new_pre_tune_image) if new_pre_tune_image is not None else None
 
-        self.dirty = True
+        self._sync_dirty_flag()
         self.version += 1
         self._gc_orphan_refs(orphans)
 
@@ -472,7 +560,7 @@ class ImageDocument:
         self._pre_doc_ref = pre_doc_ref
         self.auto_tuned = tuned
         self._pre_tune_ref = pre_tune_ref
-        self.dirty = True
+        self._sync_dirty_flag()
         self.version += 1
         return True
 
@@ -487,12 +575,14 @@ class ImageDocument:
         self._pre_doc_ref = pre_doc_ref
         self.auto_tuned = tuned
         self._pre_tune_ref = pre_tune_ref
-        self.dirty = True
+        self._sync_dirty_flag()
         self.version += 1
         return True
 
     def reset_to_original(self) -> bool:
-        """Khôi phục ảnh gốc ban đầu (vẫn có thể Undo lại, không tốn thêm bản sao ảnh)."""
+        """Khôi phục ảnh gốc ban đầu và bỏ đánh dấu đã chỉnh sửa (xem như chưa chỉnh sửa)."""
+        if self._orig_size == (0, 0):
+            _ = self.original
         orphans: List[Optional[str]] = [self._pre_doc_ref, self._pre_tune_ref]
         self.undo_stack.append(self._snapshot())
         if len(self.undo_stack) > MAX_HISTORY:
@@ -509,7 +599,7 @@ class ImageDocument:
         self.auto_tuned = False
         self._pre_tune_ref = None
         self.auto_cropped = False
-        self.dirty = True
+        self.dirty = False
         self.version += 1
         self._gc_orphan_refs(orphans)
         return True
@@ -533,6 +623,9 @@ class ImageDocument:
                 self.modified_at = float(st_info.st_mtime)
             except OSError:
                 pass
+        self._saved_ref = self._curr_ref
+        self._saved_size = self._curr_size
+        self._saved_hash = None
         self.dirty = False
 
     @property

@@ -730,17 +730,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         let redo = editMenu.addItem(withTitle: "Làm lại", action: #selector(menuRedo), keyEquivalent: "Z")
         redo.keyEquivalentModifierMask = [.command, .shift]
         editMenu.addItem(NSMenuItem.separator())
-        editMenu.addItem(withTitle: "Cắt", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Sao chép", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Dán", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "Chọn tất cả", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Chọn tất cả", action: #selector(menuSelectAll), keyEquivalent: "a")
         editMenu.addItem(withTitle: "Tìm thư mục / file…", action: #selector(menuFocusSearch), keyEquivalent: "f")
         editMenu.addItem(NSMenuItem.separator())
         editMenu.addItem(withTitle: "Crop ảnh tự động", action: #selector(menuAutoCrop), keyEquivalent: "t")
         editMenu.addItem(withTitle: "Chỉnh 4 góc (Kính lúp)", action: #selector(menuQuadCrop), keyEquivalent: "k")
         editMenu.addItem(withTitle: "Xoay phải 90°", action: #selector(menuRotateCW), keyEquivalent: "")
         editMenu.addItem(withTitle: "Tối ưu ảnh tự động", action: #selector(menuAutoTune), keyEquivalent: "")
-        editMenu.addItem(withTitle: "Xóa nền (Remove Background)", action: #selector(menuRemoveBg), keyEquivalent: "")
         editMenu.addItem(NSMenuItem.separator())
         editMenu.addItem(withTitle: "Khôi phục mặc định…", action: #selector(menuResetDefaults), keyEquivalent: "")
         editMenuItem.submenu = editMenu
@@ -837,6 +836,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         alert.runModal()
     }
 
+    @objc private func menuSelectAll() {
+        // Giữ ⌘A hoạt động gốc khi đang mở hộp thoại hệ thống (NSOpenPanel / NSSavePanel)
+        if NSApp.keyWindow != self.window {
+            NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
+            return
+        }
+        triggerJS("window.__selectAll?.();")
+    }
     @objc private func menuOpen() { triggerJS("window.__openFiles?.(true);") }
     @objc private func menuAdd() { triggerJS("window.__openFiles?.(false);") }
     @objc private func menuNewFolder() { triggerJS("window.__openNewFolderModal?.();") }
@@ -854,7 +861,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     @objc private func menuQuadCrop() { triggerJS("document.getElementById('btnOpenQuadCrop')?.click();") }
     @objc private func menuRotateCW() { triggerJS("document.getElementById('btnRotCW')?.click();") }
     @objc private func menuAutoTune() { triggerJS("document.getElementById('btnAutoTune')?.click();") }
-    @objc private func menuRemoveBg() { triggerJS("document.getElementById('btnRemoveBg')?.click();") }
     @objc private func menuResetDefaults() { triggerJS("window.__resetAppDefaults?.();") }
     @objc private func menuToggleInspector() { triggerJS("document.getElementById('btnToggleInspector')?.click();") }
     @objc private func menuToggleInspectorOnOpen() { triggerJS("window.__toggleInspectorOnOpen?.();") }

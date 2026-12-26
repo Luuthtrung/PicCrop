@@ -9,8 +9,9 @@
     author: "Lưu Thành Trung",
     email: "trunglt@co-opbank.vn",
     currentFolder: null,
+    dropover: { items: [], selectedPaths: new Set(), lastSelectedIdx: -1, expanded: false, pinned: false },
     folderSidebarCollapsed: false,
-    fileClipboard: { mode: null, paths: [], names: [] }, // mode: "copy" | "cut" | null
+    fileClipboard: { mode: null, kind: null, paths: [], names: [] }, // mode: "copy" | "cut" | null
     fsSearch: { query: "", loading: false, folders: [], files: [], reqSeq: 0 },
     documents: [],
     selectedIndex: -1,
@@ -85,12 +86,29 @@
     folderTreeBody: $("folderTreeBody"),
     btnNewFolderSidebar: $("btnNewFolderSidebar"),
     btnRefreshFolder: $("btnRefreshFolder"),
+    topbarFolderName: $("topbarFolderName"),
+    topbarFolderSub: $("topbarFolderSub"),
+    dropoverShelf: $("dropoverShelf"),
+    dropoverPill: $("dropoverPill"),
+    dropoverBadge: $("dropoverBadge"),
+    dropoverPanel: $("dropoverPanel"),
+    dropoverMeta: $("dropoverMeta"),
+    btnDropoverSelectAll: $("btnDropoverSelectAll"),
+    btnDropoverPin: $("btnDropoverPin"),
+    btnDropoverClear: $("btnDropoverClear"),
+    dropoverItems: $("dropoverItems"),
+    dropoverActions: $("dropoverActions"),
+    btnDropoverMoveHere: $("btnDropoverMoveHere"),
+    btnDropoverCopyHere: $("btnDropoverCopyHere"),
+    btnDropoverShare: $("btnDropoverShare"),
+    gridZoomPill: $("gridZoomPill"),
+    btnGridZoomOut: $("btnGridZoomOut"),
+    btnGridZoomIn: $("btnGridZoomIn"),
+    topbarSearchWrap: $("topbarSearchWrap"),
     fsSearchInput: $("fsSearchInput"),
     btnClearFsSearch: $("btnClearFsSearch"),
-    folderBar: $("folderBar"),
-    btnNewFolderBar: $("btnNewFolderBar"),
+    fsSearchPopover: $("fsSearchPopover"),
     btnSetDefaultFolder: $("btnSetDefaultFolder"),
-    folderCountBadge: $("folderCountBadge"),
     folderEmptyNotice: $("folderEmptyNotice"),
     btnTheme: $("btnTheme"),
     btnEmptyOpen: $("btnEmptyOpen"),
@@ -154,8 +172,6 @@
     valAngle: $("valAngle"),
     btnApplyAngle: $("btnApplyAngle"),
     btnAutoTune: $("btnAutoTune"),
-    btnRemoveBg: $("btnRemoveBg"),
-    lblRemoveBg: $("lblRemoveBg"),
     btnResetOriginal: $("btnResetOriginal"),
     rngBright: $("rngBright"),
     rngContrast: $("rngContrast"),
@@ -221,6 +237,17 @@
     btnCancelWinShare: $("btnCancelWinShare"),
     btnWinShareCopy: $("btnWinShareCopy"),
     btnWinShareReveal: $("btnWinShareReveal"),
+    btnWinShareOpenWith: $("btnWinShareOpenWith"),
+    conflictModalBackdrop: $("conflictModalBackdrop"),
+    conflictModalTitle: $("conflictModalTitle"),
+    conflictModalSub: $("conflictModalSub"),
+    conflictOverwriteSub: $("conflictOverwriteSub"),
+    btnCloseConflict: $("btnCloseConflict"),
+    btnCancelConflict: $("btnCancelConflict"),
+    btnConflictKeepBoth: $("btnConflictKeepBoth"),
+    btnConflictMerge: $("btnConflictMerge"),
+    btnConflictOverwrite: $("btnConflictOverwrite"),
+    btnConflictSkip: $("btnConflictSkip"),
     aboutModalBackdrop: $("aboutModalBackdrop"),
     aboutTitle: $("aboutTitle"),
     aboutVersion: $("aboutVersion"),
@@ -348,124 +375,110 @@
 
   function openImageContextMenu(clientX, clientY, doc, idx) {
     if (!doc) return;
-    const isSingle = state.viewMode === "single";
     const multiTarget =
       state.viewMode === "grid" && state.checkedIds.size > 1 && state.checkedIds.has(doc.id);
-    const suffix = multiTarget ? ` (${state.checkedIds.size} ảnh)` : "";
 
     const items = [
       {
-        label: isSingle ? "Quay về lưới ảnh" : "Phóng lớn xem riêng",
-        shortcut: isSingle ? "Esc" : "Enter",
-        action: () => (isSingle ? exitSingleView() : enterSingleView()),
+        label: "Crop ảnh tự động",
+        shortcut: state.platform === "darwin" ? "⌘T" : "Ctrl+T",
+        action: () => runEdit("auto_crop_smart", { fromOriginal: true }, "Đang Crop ảnh tự động…"),
       },
-      { sep: true },
       {
         label: "Chỉnh 4 góc (Kính lúp)",
         shortcut: "C",
         action: () => enterQuadCropMode(),
       },
-      {
-        label: `Crop ảnh tự động${suffix}`,
-        shortcut: "⌘T",
-        action: () => runEdit("auto_crop_smart", { fromOriginal: true }, "Đang Crop ảnh tự động…"),
-      },
       { sep: true },
       {
-        label: `Xoay phải 90°${suffix}`,
+        label: "Xoay phải 90°",
         shortcut: "R",
         action: () => runEdit("rotate_cw"),
       },
       {
-        label: `Lật ngang${suffix}`,
+        label: "Lật ngang",
         shortcut: "H",
         action: () => runEdit("flip_h"),
       },
       {
-        label: `Lật dọc${suffix}`,
+        label: "Lật dọc",
         shortcut: "V",
         action: () => runEdit("flip_v"),
       },
-      { sep: true },
       {
-        label: doc.autoTuned
-          ? `✓ Hủy tối ưu ảnh tự động${suffix}`
-          : `Tối ưu ảnh tự động${suffix}`,
-        shortcut: "T",
-        action: () => runEdit("auto_tune", {}, "Đang tối ưu ảnh…"),
-      },
-      {
-        label: `Xóa nền (Remove Background)${suffix}`,
-        action: () =>
-          runEdit(
-            "remove_bg",
-            {},
-            multiTarget ? `Đang xóa nền (${state.checkedIds.size} ảnh)…` : "Đang xóa nền…"
-          ),
-      },
-      {
-        label:
-          doc.activeDocMode === "magic_color"
-            ? `✓ Hủy chế độ tài liệu (Màu nét)${suffix}`
-            : `Chế độ tài liệu (Màu nét)${suffix}`,
-        action: () => runEdit("doc_mode", { mode: "magic_color" }, "Đang xử lý tài liệu…"),
-      },
-      {
-        label: `Khôi phục ảnh gốc${suffix}`,
+        label: "Khôi phục ảnh gốc",
         action: () => runEdit("reset"),
       },
       { sep: true },
       ...(doc.filePath
         ? [
             {
-              label: `Sao chép ảnh${suffix}`,
+              label: "Đưa vào kệ Dropover",
+              action: () => {
+                const targets = multiTarget
+                  ? state.documents.filter((d) => state.checkedIds.has(d.id) && d.filePath)
+                  : [doc];
+                addItemsToDropover(
+                  targets.map((d) => ({
+                    path: d.filePath,
+                    name: d.name,
+                    isDir: false,
+                    isImage: true,
+                    ext: (d.name.split(".").pop() || "").toUpperCase(),
+                    fileSize: d.fileSize,
+                  }))
+                );
+              },
+            },
+            {
+              label: "Chia sẻ ảnh…",
+              action: () => {
+                const targetDocs = multiTarget
+                  ? state.documents.filter((d) => state.checkedIds.has(d.id))
+                  : [doc];
+                shareSelectedImages(null, targetDocs, { x: clientX, y: clientY });
+              },
+            },
+            { sep: true },
+            {
+              label: "Copy",
               shortcut: state.platform === "darwin" ? "⌘C" : "Ctrl+C",
               action: () => copyOrCutSelectedImages("copy"),
             },
             {
-              label: `Cắt ảnh${suffix}`,
+              label: "Cut",
               shortcut: state.platform === "darwin" ? "⌘X" : "Ctrl+X",
               action: () => copyOrCutSelectedImages("cut"),
             },
           ]
-        : []),
+        : [
+            {
+              label: "Chia sẻ ảnh…",
+              action: () => {
+                const targetDocs = multiTarget
+                  ? state.documents.filter((d) => state.checkedIds.has(d.id))
+                  : [doc];
+                shareSelectedImages(null, targetDocs, { x: clientX, y: clientY });
+              },
+            },
+          ]),
       ...(canPasteIntoCurrentFolder()
         ? [
             {
-              label: `Dán ${state.fileClipboard.paths.length} ảnh vào đây`,
+              label: "Paste",
               shortcut: state.platform === "darwin" ? "⌘V" : "Ctrl+V",
               action: () => pasteImagesToFolder(),
             },
           ]
         : []),
-      ...(doc.filePath || canPasteIntoCurrentFolder() ? [{ sep: true }] : []),
       {
         label: "Đổi tên file ảnh…",
         shortcut: "F2",
         action: () => openRenameModal(doc),
       },
-      {
-        label: `Save${suffix}`,
-        shortcut: state.platform === "darwin" ? "⌘S" : "Ctrl+S",
-        action: () => handleSaveOverwrite(),
-      },
-      {
-        label: `Save As…${suffix}`,
-        shortcut: state.platform === "darwin" ? "⇧⌘S" : "Ctrl+Shift+S",
-        action: () => handleSaveAs(),
-      },
-      {
-        label: multiTarget ? `Chia sẻ ${state.checkedIds.size} ảnh…` : "Chia sẻ ảnh…",
-        action: () => {
-          const targetDocs = multiTarget
-            ? state.documents.filter((d) => state.checkedIds.has(d.id))
-            : [doc];
-          shareSelectedImages(null, targetDocs, { x: clientX, y: clientY });
-        },
-      },
       { sep: true },
       {
-        label: multiTarget ? `Chuyển ${state.checkedIds.size} ảnh vào Thùng rác…` : "Chuyển vào Thùng rác…",
+        label: "Xóa",
         shortcut: "Del",
         danger: true,
         action: () => {
@@ -814,6 +827,8 @@
         : "none";
   }
 
+  let prePdfInspectorVisible = null;
+
   function switchMode(nextMode) {
     if (nextMode === state.mode) return;
     hideContextMenu();
@@ -823,12 +838,26 @@
       state.pdf.previewDataUrl = null;
       el.stageImage.removeAttribute("src");
     }
+    const prevMode = state.mode;
     state.mode = nextMode;
     state.compareOriginal = false;
     state.zoom = 1;
     state.panX = 0;
     state.panY = 0;
     state.pdf.pageIndex = 0;
+
+    // Luôn hiển thị thanh công cụ bên phải khi ở chế độ Ghép ảnh; khôi phục trạng thái cũ khi quay lại Chỉnh sửa ảnh
+    if (nextMode === "pdf") {
+      if (prePdfInspectorVisible === null) {
+        prePdfInspectorVisible = !el.rightInspector.classList.contains("collapsed");
+      }
+      applyInspectorVisibility(true);
+    } else if (prevMode === "pdf" && prePdfInspectorVisible !== null) {
+      const restoreVis = prePdfInspectorVisible;
+      prePdfInspectorVisible = null;
+      applyInspectorVisibility(restoreVis);
+    }
+
     renderAll();
     if (nextMode === "pdf") {
       refreshPdfPreview();
@@ -841,8 +870,14 @@
     const hasAny = state.documents.length > 0;
     const pdfTargets = getPdfTargetDocs();
 
-    el.btnUndo.disabled = !(hasDoc && doc.canUndo);
-    el.btnRedo.disabled = !(hasDoc && doc.canRedo);
+    const gridCheckedDocs =
+      state.viewMode === "grid" && state.checkedIds.size > 0
+        ? state.documents.filter((d) => state.checkedIds.has(d.id))
+        : doc
+          ? [doc]
+          : [];
+    el.btnUndo.disabled = !gridCheckedDocs.some((d) => d.canUndo);
+    el.btnRedo.disabled = !gridCheckedDocs.some((d) => d.canRedo);
     if (el.btnShareTopbar) {
       el.btnShareTopbar.disabled = getSaveTargetDocs().length === 0;
     }
@@ -868,7 +903,6 @@
       el.rngAngle,
       el.btnApplyAngle,
       el.btnAutoTune,
-      el.btnRemoveBg,
       el.btnResetOriginal,
       el.btnApplyAdjust,
       el.btnResetAdjust,
@@ -880,12 +914,6 @@
         state.viewMode === "grid" && gridSelCount > 1
           ? `Crop ảnh tự động (${gridSelCount} ảnh)`
           : "Crop ảnh tự động";
-    }
-    if (el.lblRemoveBg) {
-      el.lblRemoveBg.textContent =
-        state.viewMode === "grid" && gridSelCount > 1
-          ? `Xóa nền (${gridSelCount} ảnh)`
-          : "Xóa nền";
     }
     let activeDocMode = null;
     let isAutoTuned = false;
@@ -929,6 +957,7 @@
     renderStage();
     renderBottomDock();
     renderStatusBar();
+    renderDropoverShelf();
   }
 
   function formatFileSize(bytes) {
@@ -1051,7 +1080,6 @@
     const cutSet =
       state.fileClipboard.mode === "cut" ? new Set(state.fileClipboard.paths) : null;
     const qRaw = (state.fsSearch.query || "").trim();
-    const qNorm = qRaw ? normSearchText(qRaw) : "";
 
     // Tái sử dụng DOM khi danh sách & phiên bản ảnh không đổi -> không nạp/giải mã lại ảnh khi chỉ đổi chọn
     const fp = state.documents
@@ -1064,7 +1092,7 @@
         const docId = cards[i].dataset.docId;
         cards[i].classList.toggle("selected", !!docId && state.checkedIds.has(docId));
         cards[i].classList.toggle("is-cut", !!(cutSet && doc && doc.filePath && cutSet.has(doc.filePath)));
-        const hiddenBySearch = !!(qNorm && doc && !normSearchText(doc.name || "").includes(qNorm));
+        const hiddenBySearch = !!(qRaw && doc && !matchesSearchQuery(doc.name || "", qRaw));
         cards[i].classList.toggle("search-hidden", hiddenBySearch);
       }
       return;
@@ -1076,7 +1104,7 @@
     state.documents.forEach((doc, idx) => {
       const isSelected = state.checkedIds.has(doc.id);
       const isCut = !!(cutSet && doc.filePath && cutSet.has(doc.filePath));
-      const hiddenBySearch = !!(qNorm && !normSearchText(doc.name || "").includes(qNorm));
+      const hiddenBySearch = !!(qRaw && !matchesSearchQuery(doc.name || "", qRaw));
       const card = document.createElement("div");
       card.className =
         "photo-card" +
@@ -1088,7 +1116,7 @@
       card.draggable = true;
       card.title = `${doc.name}${doc.width && doc.height ? ` (${doc.width}×${doc.height})` : ""}`;
       const rawAr = doc.width > 0 && doc.height > 0 ? doc.width / doc.height : 1.3333;
-      const clampedAr = Math.max(0.38, Math.min(2.6, rawAr));
+      const clampedAr = Math.max(0.25, Math.min(4.0, rawAr));
       card.classList.add(clampedAr < 0.99 ? "is-portrait" : "is-landscape");
       card.style.setProperty("--ar", clampedAr.toFixed(4));
       card.innerHTML = `
@@ -1097,23 +1125,28 @@
           ${doc.dirty ? '<span class="photo-dirty-dot" title="Đã chỉnh sửa chưa lưu"></span>' : ""}
         </div>
       `;
-      if (!doc.width || !doc.height) {
-        const thumbImg = card.querySelector(".photo-thumb-img");
-        if (thumbImg) {
-          thumbImg.addEventListener("load", () => {
+      const thumbImg = card.querySelector(".photo-thumb-img");
+      if (thumbImg) {
+        thumbImg.addEventListener(
+          "load",
+          () => {
             if (thumbImg.naturalWidth > 0 && thumbImg.naturalHeight > 0) {
-              const natAr = Math.max(0.38, Math.min(2.6, thumbImg.naturalWidth / thumbImg.naturalHeight));
-              card.style.setProperty("--ar", natAr.toFixed(4));
-              card.classList.toggle("is-portrait", natAr < 0.99);
-              card.classList.toggle("is-landscape", natAr >= 0.99);
+              const natAr = Math.max(0.25, Math.min(4.0, thumbImg.naturalWidth / thumbImg.naturalHeight));
+              if (Math.abs(natAr - clampedAr) > 0.02 || !doc.width || !doc.height) {
+                card.style.setProperty("--ar", natAr.toFixed(4));
+                card.classList.toggle("is-portrait", natAr < 0.99);
+                card.classList.toggle("is-landscape", natAr >= 0.99);
+              }
             }
-          });
-        }
+          },
+          { once: true }
+        );
       }
 
       // Bấm vào cả hình để chọn tức thời kiểu Apple Photos (⌘/Ctrl+Bấm chọn thêm, Shift+Bấm chọn dải)
       card.addEventListener("click", (e) => {
         e.stopPropagation();
+        activeNavPane = "grid";
 
         if (e.shiftKey) {
           const anchor = state.lastCheckedIdx >= 0 ? state.lastCheckedIdx : Math.max(0, state.selectedIndex);
@@ -1151,6 +1184,7 @@
 
       card.addEventListener("dblclick", (e) => {
         e.stopPropagation();
+        activeNavPane = "grid";
         state.checkedIds = new Set([doc.id]);
         state.lastCheckedIdx = idx;
         if (idx !== state.selectedIndex) {
@@ -1186,7 +1220,26 @@
 
       card.addEventListener("dragstart", (e) => {
         dragFromIdx = idx;
-        e.dataTransfer.effectAllowed = "move";
+        const dragDocs =
+          state.checkedIds.has(doc.id) && state.checkedIds.size > 1
+            ? state.documents.filter((d) => state.checkedIds.has(d.id) && d.filePath)
+            : doc.filePath
+              ? [doc]
+              : [];
+        if (dragDocs.length) {
+          beginInternalDrag(
+            dragDocs.map((d) => ({
+              path: d.filePath,
+              name: d.name,
+              isDir: false,
+              isImage: true,
+              ext: (d.name.split(".").pop() || "").toUpperCase(),
+              fileSize: d.fileSize,
+            })),
+            "grid"
+          );
+        }
+        e.dataTransfer.effectAllowed = "copyMove";
         e.dataTransfer.setData("text/plain", String(idx));
       });
       card.addEventListener("dragover", (e) => {
@@ -1202,11 +1255,13 @@
         e.stopPropagation();
         const from = dragFromIdx;
         dragFromIdx = -1;
+        endInternalDrag();
         const data = await api("/api/reorder", { fromIndex: from, toIndex: idx });
         applyServerState(data, false);
       });
       card.addEventListener("dragend", () => {
         dragFromIdx = -1;
+        endInternalDrag();
         card.classList.remove("drag-over");
       });
 
@@ -1311,8 +1366,13 @@
   }
 
   function setGridTileSize(px) {
-    state.gridTileSize = Math.max(100, Math.min(420, Math.round(px)));
+    state.gridTileSize = Math.max(105, Math.min(360, Math.round(px)));
     el.photoGrid.style.setProperty("--grid-tile", `${state.gridTileSize}px`);
+    if (el.btnGridZoomOut) el.btnGridZoomOut.disabled = state.gridTileSize <= 105;
+    if (el.btnGridZoomIn) el.btnGridZoomIn.disabled = state.gridTileSize >= 360;
+    try {
+      localStorage.setItem("piccrop_grid_tile", String(state.gridTileSize));
+    } catch {}
   }
 
   function formatPhotoTimestamp(tsSeconds) {
@@ -2171,7 +2231,6 @@
     if (state.quadCrop.active) exitQuadCropMode();
     state.compareOriginal = false;
     const targetIds = state.viewMode === "grid" && state.checkedIds.size > 0 ? [...state.checkedIds] : [];
-    const targetDocs = targetIds.length
     const data = await api("/api/edit", { op, targetIds, ...extra }, busyText);
     applyServerState(data, true);
   }
@@ -2402,22 +2461,25 @@
   function setupDragAndDrop() {
     let dragCounter = 0;
     window.addEventListener("dragenter", (e) => {
-      if (dragFromIdx >= 0 || !e.dataTransfer?.types?.includes("Files")) return;
+      if (dragFromIdx >= 0 || dragFavIdx >= 0 || activeDragItems || !e.dataTransfer?.types?.includes("Files")) return;
+      if (e.target && e.target.closest && e.target.closest("#dropoverShelf")) return;
       e.preventDefault();
       dragCounter++;
       el.dropOverlay.classList.remove("hidden");
     });
     window.addEventListener("dragover", (e) => {
-      if (dragFromIdx >= 0) return;
+      if (dragFromIdx >= 0 || dragFavIdx >= 0 || activeDragItems) return;
+      if (e.target && e.target.closest && e.target.closest("#dropoverShelf")) return;
       e.preventDefault();
     });
     window.addEventListener("dragleave", () => {
-      if (dragFromIdx >= 0) return;
+      if (dragFromIdx >= 0 || dragFavIdx >= 0 || activeDragItems) return;
       dragCounter = Math.max(0, dragCounter - 1);
       if (dragCounter === 0) el.dropOverlay.classList.add("hidden");
     });
     window.addEventListener("drop", async (e) => {
-      if (dragFromIdx >= 0) return;
+      if (dragFromIdx >= 0 || dragFavIdx >= 0 || activeDragItems) return;
+      if (e.target && e.target.closest && e.target.closest("#dropoverShelf")) return;
       e.preventDefault();
       dragCounter = 0;
       el.dropOverlay.classList.add("hidden");
@@ -2755,10 +2817,14 @@
 
     // Menu chuột phải trên khoảng trống của lưới xem ảnh (Tạo thư mục mới, Dán ảnh, Chọn tất cả, Làm mới)
     el.gridWrap.addEventListener("contextmenu", (e) => {
-      if (e.target.closest(".photo-card") || e.target.closest("#folderBar")) return;
+      if (e.target.closest(".photo-card")) return;
       e.preventDefault();
       e.stopPropagation();
       openGridEmptyContextMenu(e.clientX, e.clientY);
+    });
+
+    el.gridWrap.addEventListener("mousedown", () => {
+      activeNavPane = "grid";
     });
 
     el.gridWrap.addEventListener(
@@ -2767,6 +2833,10 @@
         hideContextMenu();
         if (e.ctrlKey || e.metaKey) {
           e.preventDefault();
+          if (state.mode === "edit" && state.viewMode === "grid" && state.documents.length) {
+            const delta = e.deltaY < 0 ? 18 : -18;
+            setGridTileSize(state.gridTileSize + delta);
+          }
         }
       },
       { passive: false }
@@ -3081,25 +3151,28 @@
         { label: "Làm lại", shortcut: "Ctrl+Y", disabled: el.btnRedo.disabled, action: () => runEdit("redo") },
         { sep: true },
         {
-          label: "Sao chép ảnh",
+          label: "Copy",
           shortcut: "Ctrl+C",
           disabled: !hasDocs,
           action: () => copyOrCutSelectedImages("copy"),
         },
         {
-          label: "Cắt ảnh",
+          label: "Cut",
           shortcut: "Ctrl+X",
           disabled: !hasDocs,
           action: () => copyOrCutSelectedImages("cut"),
         },
         {
-          label:
-            state.fileClipboard.paths.length > 0
-              ? `Dán ${state.fileClipboard.paths.length} ảnh`
-              : "Dán ảnh",
+          label: "Paste",
           shortcut: "Ctrl+V",
           disabled: !canPasteIntoCurrentFolder(),
           action: () => pasteImagesToFolder(),
+        },
+        {
+          label: "Chọn tất cả",
+          shortcut: "Ctrl+A",
+          disabled: !hasDocs && dropoverItems.length === 0,
+          action: () => handleSelectAllAction(),
         },
         {
           label: "Tìm thư mục / file…",
@@ -3129,11 +3202,6 @@
           label: "Tối ưu ảnh tự động",
           disabled: !hasDocs,
           action: () => el.btnAutoTune.click(),
-        },
-        {
-          label: "Xóa nền (Remove Background)",
-          disabled: !hasDocs,
-          action: () => el.btnRemoveBg.click(),
         },
         { sep: true },
         { label: "Khôi phục mặc định…", action: () => resetAppDefaults() },
@@ -3262,7 +3330,58 @@
     home: "",
     expanded: new Set(),
     childrenCache: new Map(), // path -> [{ name, path, hasChildren }]
+    folderColors: {}, // normPathKey -> colorKey
   };
+
+  const FOLDER_COLOR_OPTIONS = [
+    { key: "red", label: "Đỏ", hex: "#ff3b30" },
+    { key: "orange", label: "Cam", hex: "#ff9500" },
+    { key: "yellow", label: "Vàng", hex: "#f5c200" },
+    { key: "green", label: "Xanh lá", hex: "#30b650" },
+    { key: "blue", label: "Xanh dương", hex: "#007aff" },
+    { key: "purple", label: "Tím", hex: "#af52de" },
+    { key: "pink", label: "Hồng", hex: "#ff2d55" },
+    { key: "gray", label: "Xám", hex: "#8e8e93" },
+  ];
+
+  function normFolderPathKey(p) {
+    if (!p) return "";
+    const n = String(p).normalize("NFC").replace(/\\/g, "/");
+    const trimmed = n.length > 1 ? n.replace(/\/+$/, "") : n;
+    return trimmed.toLowerCase();
+  }
+
+  function getFolderColor(folderPath) {
+    const key = normFolderPathKey(folderPath);
+    if (!key) return "";
+    return ftState.folderColors[key] || "";
+  }
+
+  async function setFolderColor(folderPath, colorKey) {
+    if (!folderPath) return;
+    const key = normFolderPathKey(folderPath);
+    const col = String(colorKey || "").trim().toLowerCase();
+    // Phản hồi tức thời 0ms trên cây thư mục
+    if (col) {
+      ftState.folderColors[key] = col;
+    } else {
+      delete ftState.folderColors[key];
+    }
+    renderFolderTree();
+    try {
+      const res = await api("/api/fs/folder-color", { path: folderPath, color: col });
+      if (res && res.folderColors) {
+        const nextMap = {};
+        Object.entries(res.folderColors).forEach(([k, v]) => {
+          nextMap[normFolderPathKey(k)] = v;
+        });
+        ftState.folderColors = nextMap;
+        renderFolderTree();
+      }
+    } catch (err) {
+      showToast(err.message || "Không lưu được màu thư mục.");
+    }
+  }
 
   function applyFolderSidebarWidth(px) {
     const w = Math.max(170, Math.min(480, Math.round(Number(px) || 232)));
@@ -3376,6 +3495,7 @@
         defaultFolder: folderPath || "",
         defaultFolderLabel: label || "",
       });
+      if (data.favorites) ftState.favorites = data.favorites;
       applyServerState(data, true);
       renderFolderTree();
       renderFolderBreadcrumb();
@@ -3397,6 +3517,7 @@
         state.checkedIds.add(data.documents[0].id);
         state.lastCheckedIdx = 0;
       }
+      if (data.favorites) ftState.favorites = data.favorites;
       applyServerState(data, true);
       renderFolderTree();
     } catch (err) {
@@ -3411,26 +3532,675 @@
   // ------------------------------------------------------------------
 
   let newFolderTargetParent = null;
-  let folderPromptMode = "mkdir"; // "mkdir" | "network"
+  let renameFolderTargetPath = null;
+  let folderPromptMode = "mkdir"; // "mkdir" | "network" | "rename-folder"
+  let activeNavPane = "grid"; // "grid" | "tree"
+  let searchPopoverActiveIdx = -1;
+  let browseSeq = 0;
+  let dragFavIdx = -1;
+  let activeDragItems = null; // { items: [{ path, name, isDir, isImage, ext, fileSize }], source: "grid" | "sidebar" | "dropover" }
+  let dropoverCollapseTimer = null;
+
+  function beginInternalDrag(items, source) {
+    if (!items || !items.length) return;
+    activeDragItems = { items, source };
+    if (el.dropoverShelf) el.dropoverShelf.classList.add("drag-hint");
+  }
+
+  function endInternalDrag() {
+    activeDragItems = null;
+    if (el.dropoverShelf) {
+      el.dropoverShelf.classList.remove("drag-hint", "drag-over");
+    }
+    document.querySelectorAll(".drop-target-hover").forEach((n) => n.classList.remove("drop-target-hover"));
+  }
+
+  async function shareRawFilePaths(paths, anchorEl = null) {
+    const valid = (paths || []).filter(Boolean);
+    if (!valid.length) {
+      showToast("Chưa có file nào để chia sẻ.");
+      return;
+    }
+    if (window.webkit?.messageHandlers?.nativeBridge) {
+      let x = window.innerWidth - 110;
+      let y = 52;
+      if (anchorEl && anchorEl.getBoundingClientRect) {
+        const r = anchorEl.getBoundingClientRect();
+        x = r.left + r.width / 2;
+        y = r.top;
+      }
+      window.webkit.messageHandlers.nativeBridge.postMessage({
+        action: "shareFiles",
+        paths: valid,
+        x,
+        y,
+      });
+      return;
+    }
+    pendingWinSharePaths = valid;
+    if (el.winShareSub) {
+      el.winShareSub.textContent =
+        valid.length > 1
+          ? `Đã sẵn sàng ${valid.length} file để gửi sang Zalo, Mail, Telegram hoặc ứng dụng khác`
+          : `File "${valid[0].split(/[\\/]/).pop() || ""}" đã sẵn sàng để gửi sang ứng dụng khác`;
+    }
+    if (el.winShareModalBackdrop) el.winShareModalBackdrop.classList.remove("hidden");
+  }
+
+  let conflictResolver = null;
+
+  function closeConflictModal(choice = null) {
+    if (el.conflictModalBackdrop) el.conflictModalBackdrop.classList.add("hidden");
+    const r = conflictResolver;
+    conflictResolver = null;
+    if (r) r(choice);
+  }
+
+  function showConflictModal({ conflicts = [], hasFolderConflict = false, destName = "", totalSources = 1 }) {
+    return new Promise((resolve) => {
+      conflictResolver = resolve;
+      const cnt = conflicts.length;
+      const onlyFolders = cnt > 0 && conflicts.every((c) => c.isDir && c.destIsDir);
+      const onlyFiles = cnt > 0 && conflicts.every((c) => !c.isDir);
+      const allSameEntity = cnt > 0 && conflicts.every((c) => c.sameFile);
+
+      if (el.conflictModalTitle) {
+        if (cnt === 1) {
+          el.conflictModalTitle.textContent = onlyFolders ? "Thư mục đã tồn tại" : "File đã tồn tại";
+        } else {
+          el.conflictModalTitle.textContent = onlyFolders
+            ? `Phát hiện ${cnt} thư mục trùng lặp`
+            : onlyFiles
+              ? `Phát hiện ${cnt} file trùng lặp`
+              : `Phát hiện ${cnt} mục trùng lặp`;
+        }
+      }
+      if (el.conflictModalSub) {
+        const names = conflicts.slice(0, 2).map((c) => `"${c.name}"`).join(", ");
+        const extra = cnt > 2 ? ` và ${cnt - 2} mục khác` : "";
+        el.conflictModalSub.textContent = `${names}${extra} đã có trong "${destName}". Bạn muốn xử lý thế nào?`;
+      }
+      if (el.btnConflictMerge) {
+        el.btnConflictMerge.classList.toggle("hidden", !hasFolderConflict);
+      }
+      if (el.btnConflictOverwrite) {
+        el.btnConflictOverwrite.classList.remove("hidden");
+      }
+      if (el.conflictOverwriteSub) {
+        el.conflictOverwriteSub.textContent = allSameEntity
+          ? "Giữ nguyên tại chỗ (file nguồn và đích cùng một vị trí)"
+          : hasFolderConflict
+            ? "Xóa mục cũ tại thư mục đích và thay thế hoàn toàn bằng mục mới"
+            : "Thay thế file cũ tại thư mục đích bằng file mới";
+      }
+      if (el.btnConflictSkip) {
+        el.btnConflictSkip.classList.toggle("hidden", totalSources <= 1);
+      }
+      if (el.conflictModalBackdrop) el.conflictModalBackdrop.classList.remove("hidden");
+    });
+  }
+
+  async function executePasteWithConflictCheck({ mode, sourcePaths, destDir, busyMsg }) {
+    const probe = await api(
+      "/api/fs/paste",
+      { mode, sourcePaths, destDir, conflictPolicy: "ask" },
+      busyMsg
+    );
+    if (!probe || !probe.needsConflictResolution) {
+      return probe;
+    }
+    const choice = await showConflictModal(probe);
+    if (!choice) return null;
+    return await api(
+      "/api/fs/paste",
+      { mode, sourcePaths, destDir, conflictPolicy: choice },
+      choice === "merge" ? "Đang trộn thư mục…" : busyMsg
+    );
+  }
+
+  async function dropInternalItemsIntoFolder(destDir, modifierOpts = false) {
+    if (!activeDragItems || !activeDragItems.items.length || !destDir) return;
+    const dragged = activeDragItems;
+    const sources = dragged.items.map((it) => it.path).filter(Boolean);
+    endInternalDrag();
+    if (!sources.length) return;
+    // Từ kệ Dropover kéo vào thư mục: mặc định là COPY (giữ Shift nếu muốn di chuyển)
+    // Từ lưới ảnh kéo vào thư mục: giữ nguyên di chuyển (giữ Option/Alt nếu muốn sao chép)
+    let mode;
+    if (dragged.source === "dropover") {
+      const moveRequested = typeof modifierOpts === "object" ? !!modifierOpts.shiftKey : false;
+      mode = moveRequested ? "cut" : "copy";
+    } else {
+      const copyRequested = typeof modifierOpts === "object" ? !!modifierOpts.altKey : !!modifierOpts;
+      mode = copyRequested ? "copy" : "cut";
+    }
+    try {
+      const data = await executePasteWithConflictCheck({
+        mode,
+        sourcePaths: sources,
+        destDir,
+        busyMsg: mode === "cut" ? "Đang di chuyển…" : "Đang sao chép…",
+      });
+      if (!data) return;
+      if (data.favorites) ftState.favorites = data.favorites;
+      if (data.folderColors) {
+        const nextMap = {};
+        Object.entries(data.folderColors).forEach(([k, v]) => {
+          nextMap[normFolderPathKey(k)] = v;
+        });
+        ftState.folderColors = nextMap;
+      }
+      if (dragged.source === "dropover" && mode === "cut" && data.pastedCount > 0) {
+        const movedKeys = new Set(sources.map((p) => normFolderPathKey(p)));
+        state.dropover.items = state.dropover.items.filter((it) => !movedKeys.has(normFolderPathKey(it.path)));
+        movedKeys.forEach((k) => state.dropover.selectedPaths.delete(k));
+      }
+      ftState.childrenCache.clear();
+      applyServerState(data, true);
+      renderFolderTree();
+    } catch (err) {
+      showToast(err.message || "Không thể sao chép / di chuyển vào thư mục này.");
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Vùng kệ Dropover nổi (Tự phóng to khi rê chuột hoặc kéo file tới)
+  // ------------------------------------------------------------------
+
+  function isDropoverExpanded() {
+    return !!(
+      el.dropoverShelf &&
+      !el.dropoverShelf.classList.contains("hidden") &&
+      (state.dropover.expanded || state.dropover.pinned)
+    );
+  }
+
+  function setDropoverExpanded(exp) {
+    state.dropover.expanded = !!exp;
+    if (el.dropoverShelf) {
+      el.dropoverShelf.classList.toggle("expanded", state.dropover.expanded || state.dropover.pinned);
+    }
+  }
+
+  function getDropoverTargetItems() {
+    if (state.dropover.selectedPaths.size > 0) {
+      return state.dropover.items.filter((it) =>
+        state.dropover.selectedPaths.has(normFolderPathKey(it.path))
+      );
+    }
+    return [...state.dropover.items];
+  }
+
+  function selectAllDropoverItems() {
+    state.dropover.items.forEach((it) => state.dropover.selectedPaths.add(normFolderPathKey(it.path)));
+    renderDropoverShelf();
+  }
+
+  function clearDropoverSelection() {
+    state.dropover.selectedPaths.clear();
+    state.dropover.lastSelectedIdx = -1;
+    renderDropoverShelf();
+  }
+
+  function toggleSelectAllDropoverItems() {
+    if (!state.dropover.items.length) return;
+    if (state.dropover.selectedPaths.size >= state.dropover.items.length) {
+      clearDropoverSelection();
+    } else {
+      selectAllDropoverItems();
+    }
+  }
+
+  window.__selectAll = () => {
+    const activeEl = document.activeElement;
+    const tag = activeEl?.tagName?.toUpperCase() || "";
+    if (tag === "INPUT" || tag === "TEXTAREA") {
+      if (typeof activeEl.select === "function") activeEl.select();
+      return;
+    }
+    if (isDropoverExpanded() && state.dropover.items.length > 0) {
+      selectAllDropoverItems();
+      return;
+    }
+    if (state.mode === "edit" && state.viewMode === "grid" && state.documents.length > 0) {
+      selectAllGridChecks();
+    }
+  };
+
+  function addItemsToDropover(newItems) {
+    if (!Array.isArray(newItems) || !newItems.length) return;
+    const existing = new Set(state.dropover.items.map((it) => normFolderPathKey(it.path)));
+    let added = 0;
+    const dupNames = [];
+    newItems.forEach((it) => {
+      if (!it || !it.path) return;
+      const k = normFolderPathKey(it.path);
+      const dispName = it.name || it.path.split(/[\\/]/).filter(Boolean).pop() || it.path;
+      if (existing.has(k)) {
+        dupNames.push(dispName);
+        return;
+      }
+      existing.add(k);
+      state.dropover.items.push({
+        path: it.path,
+        name: dispName,
+        isDir: !!it.isDir,
+        isImage: !!it.isImage,
+        ext: it.ext || "",
+        fileSize: it.fileSize ?? null,
+      });
+      added++;
+    });
+    // Mặc định KHÔNG tự chọn mục nào vừa thêm vào kệ
+    renderDropoverShelf();
+    if (added > 0) {
+      clearTimeout(dropoverCollapseTimer);
+      setDropoverExpanded(true);
+      const msg =
+        dupNames.length > 0
+          ? `Đã đưa ${added} mục vào kệ Dropover (${dupNames.length} mục đã có sẵn, bỏ qua).`
+          : `Đã đưa ${added} mục vào kệ Dropover.`;
+      showToast(msg);
+      if (!state.dropover.pinned) {
+        dropoverCollapseTimer = setTimeout(() => {
+          if (el.dropoverShelf && !el.dropoverShelf.matches(":hover")) {
+            setDropoverExpanded(false);
+          }
+        }, 1600);
+      }
+    } else if (dupNames.length > 0) {
+      const msg =
+        dupNames.length === 1
+          ? `"${dupNames[0]}" đã có trong kệ Dropover rồi.`
+          : `${dupNames.length} mục này đã có trong kệ Dropover rồi.`;
+      showToast(msg);
+    }
+  }
+
+  function renderDropoverShelf() {
+    if (!el.dropoverShelf) return;
+    const hideShelf = state.mode === "pdf" || state.quadCrop.active;
+    el.dropoverShelf.classList.toggle("hidden", hideShelf);
+    if (hideShelf) return;
+
+    const items = state.dropover.items;
+    const validKeys = new Set(items.map((it) => normFolderPathKey(it.path)));
+    state.dropover.selectedPaths = new Set(
+      [...state.dropover.selectedPaths].filter((k) => validKeys.has(k))
+    );
+
+    const count = items.length;
+    const selCount = state.dropover.selectedPaths.size;
+    el.dropoverShelf.classList.toggle("has-items", count > 0);
+    el.dropoverShelf.classList.toggle("expanded", state.dropover.expanded || state.dropover.pinned);
+
+    if (el.dropoverBadge) {
+      el.dropoverBadge.textContent = String(count);
+      el.dropoverBadge.classList.toggle("hidden", count === 0);
+    }
+    if (el.dropoverMeta) {
+      if (count === 0) {
+        el.dropoverMeta.textContent = "Kệ giữ tạm";
+      } else if (selCount > 0) {
+        el.dropoverMeta.textContent = `Đã chọn ${selCount} / ${count} mục`;
+      } else {
+        const totalBytes = items.reduce((acc, it) => acc + (Number(it.fileSize) || 0), 0);
+        const szTxt = totalBytes > 0 ? ` • ${formatFileSize(totalBytes)}` : "";
+        el.dropoverMeta.textContent = `${count} mục${szTxt}`;
+      }
+    }
+    if (el.btnDropoverSelectAll) {
+      el.btnDropoverSelectAll.classList.toggle("hidden", count === 0);
+      const allSel = count > 0 && selCount >= count;
+      el.btnDropoverSelectAll.textContent = allSel ? "Bỏ chọn" : "Chọn tất cả";
+    }
+    if (el.btnDropoverPin) {
+      el.btnDropoverPin.classList.toggle("pinned", state.dropover.pinned);
+      el.btnDropoverPin.title = state.dropover.pinned ? "Bỏ ghim kệ Dropover" : "Ghim mở cố định";
+    }
+    if (el.btnDropoverClear) {
+      el.btnDropoverClear.classList.toggle("hidden", count === 0);
+    }
+    if (el.dropoverActions) {
+      el.dropoverActions.classList.toggle("hidden", count === 0);
+      const canDropHere = isLocalFolderActive();
+      const targetItems = getDropoverTargetItems();
+      if (el.btnDropoverCopyHere) {
+        el.btnDropoverCopyHere.disabled = !canDropHere;
+        el.btnDropoverCopyHere.textContent = selCount > 0 ? `Copy (${selCount})` : "Copy vào đây";
+      }
+      if (el.btnDropoverMoveHere) {
+        el.btnDropoverMoveHere.disabled = !canDropHere;
+        el.btnDropoverMoveHere.textContent = selCount > 0 ? `Di chuyển (${selCount})` : "Di chuyển vào đây";
+      }
+      if (el.btnDropoverShare) {
+        el.btnDropoverShare.disabled = !targetItems.some((it) => !it.isDir);
+      }
+    }
+
+    if (!el.dropoverItems) return;
+    el.dropoverItems.innerHTML = "";
+    el.dropoverItems.classList.toggle("is-grid", count > 0);
+    if (count === 0) {
+      el.dropoverItems.innerHTML =
+        '<div class="dropover-empty">Kéo ảnh hoặc thư mục vào đây để giữ tạm khi di chuyển qua thư mục khác</div>';
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    items.forEach((it, idx) => {
+      const itemKey = normFolderPathKey(it.path);
+      const isSelected = state.dropover.selectedPaths.has(itemKey);
+      const card = document.createElement("div");
+      card.className =
+        "dropover-card" +
+        (isSelected ? " selected" : "") +
+        (it.isImage ? " is-landscape" : " is-non-image");
+      card.draggable = true;
+      card.title = `${it.name} — Bấm để chọn • Kéo thả vào thư mục để sao chép (⌘A / Ctrl+A chọn tất cả)`;
+
+      if (it.isImage) {
+        card.innerHTML = `
+          <div class="dropover-thumb-box">
+            <img class="dropover-thumb-img" src="/api/fs/thumb?path=${encodeURIComponent(it.path)}" alt="" draggable="false" loading="lazy" decoding="async" />
+          </div>
+          <span class="dropover-check" aria-hidden="true">✓</span>
+          <button type="button" class="dropover-card-remove" title="Gỡ khỏi kệ Dropover">✕</button>
+        `;
+        const thumbImg = card.querySelector(".dropover-thumb-img");
+        if (thumbImg) {
+          const syncAr = () => {
+            if (thumbImg.naturalWidth > 0 && thumbImg.naturalHeight > 0) {
+              const natAr = Math.max(0.35, Math.min(2.8, thumbImg.naturalWidth / thumbImg.naturalHeight));
+              card.style.setProperty("--ar", natAr.toFixed(4));
+              card.classList.toggle("is-portrait", natAr < 0.99);
+              card.classList.toggle("is-landscape", natAr >= 0.99);
+            }
+          };
+          if (thumbImg.complete) syncAr();
+          thumbImg.addEventListener("load", syncAr);
+        }
+      } else {
+        const iconHtml = it.isDir
+          ? `<svg class="dropover-folder-icon" style="width:36px;height:36px;" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`
+          : `<span class="dropover-file-badge" style="width:36px;height:36px;font-size:10px;">${escapeHtml((it.ext || "FILE").slice(0, 4))}</span>`;
+        card.innerHTML = `
+          <div class="dropover-thumb-box">
+            ${iconHtml}
+            <span class="dropover-nonimg-name">${escapeHtml(it.name)}</span>
+          </div>
+          <span class="dropover-check" aria-hidden="true">✓</span>
+          <button type="button" class="dropover-card-remove" title="Gỡ khỏi kệ Dropover">✕</button>
+        `;
+      }
+
+      card.addEventListener("click", (ev) => {
+        if (ev.target.closest(".dropover-card-remove")) return;
+        ev.stopPropagation();
+        if (ev.shiftKey && state.dropover.lastSelectedIdx >= 0 && state.dropover.lastSelectedIdx < items.length) {
+          const lo = Math.min(state.dropover.lastSelectedIdx, idx);
+          const hi = Math.max(state.dropover.lastSelectedIdx, idx);
+          for (let i = lo; i <= hi; i++) {
+            state.dropover.selectedPaths.add(normFolderPathKey(items[i].path));
+          }
+        } else {
+          if (state.dropover.selectedPaths.has(itemKey)) {
+            state.dropover.selectedPaths.delete(itemKey);
+          } else {
+            state.dropover.selectedPaths.add(itemKey);
+          }
+          state.dropover.lastSelectedIdx = idx;
+        }
+        renderDropoverShelf();
+      });
+
+      card.querySelector(".dropover-card-remove").onclick = (ev) => {
+        ev.stopPropagation();
+        state.dropover.selectedPaths.delete(itemKey);
+        state.dropover.items.splice(idx, 1);
+        renderDropoverShelf();
+      };
+
+      card.addEventListener("dblclick", async () => {
+        if (it.isDir) {
+          await browseFolderPath(it.path);
+          await revealFolderInTree(it.path);
+        } else if (it.isImage) {
+          const parentDir = it.path.replace(/[\\/][^\\/]+$/, "");
+          if (parentDir && state.currentFolder !== parentDir) {
+            await browseFolderPath(parentDir);
+          }
+          const foundIdx = state.documents.findIndex(
+            (d) => d.filePath && normFolderPathKey(d.filePath) === itemKey
+          );
+          if (foundIdx >= 0) {
+            await selectImageByIndex(foundIdx, 0);
+            enterSingleView();
+          }
+        }
+      });
+
+      card.addEventListener("dragstart", (e) => {
+        // Nếu đang chọn nhiều mục và kéo 1 mục đã chọn -> kéo toàn bộ các mục đã chọn; ngược lại kéo riêng mục này
+        const dragList =
+          isSelected && state.dropover.selectedPaths.size > 1
+            ? items.filter((x) => state.dropover.selectedPaths.has(normFolderPathKey(x.path)))
+            : [it];
+        beginInternalDrag(dragList, "dropover");
+        e.dataTransfer.effectAllowed = "copyMove";
+        e.dataTransfer.setData("text/plain", dragList.map((x) => x.path).join("\n"));
+      });
+      card.addEventListener("dragend", () => endInternalDrag());
+
+      frag.appendChild(card);
+    });
+    el.dropoverItems.appendChild(frag);
+  }
+
+  function setupDropoverShelf() {
+    if (!el.dropoverShelf) return;
+
+    // Tự phóng to ngay khi rê chuột vào vùng Dropover
+    el.dropoverShelf.addEventListener("mouseenter", () => {
+      clearTimeout(dropoverCollapseTimer);
+      setDropoverExpanded(true);
+    });
+
+    el.dropoverShelf.addEventListener("mouseleave", () => {
+      if (state.dropover.pinned) return;
+      clearTimeout(dropoverCollapseTimer);
+      dropoverCollapseTimer = setTimeout(() => {
+        if (!state.dropover.pinned && el.dropoverShelf && !el.dropoverShelf.classList.contains("drag-over")) {
+          setDropoverExpanded(false);
+        }
+      }, 280);
+    });
+
+    if (el.dropoverPill) {
+      el.dropoverPill.onclick = () => {
+        clearTimeout(dropoverCollapseTimer);
+        setDropoverExpanded(true);
+      };
+    }
+
+    // Tự phóng to tức thì khi kéo ảnh / thư mục tới gần
+    el.dropoverShelf.addEventListener("dragenter", (e) => {
+      if (!activeDragItems && !e.dataTransfer?.types?.includes("Files")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      clearTimeout(dropoverCollapseTimer);
+      el.dropoverShelf.classList.add("drag-over");
+      setDropoverExpanded(true);
+    });
+
+    el.dropoverShelf.addEventListener("dragover", (e) => {
+      if (!activeDragItems && !e.dataTransfer?.types?.includes("Files")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "copy";
+      el.dropoverShelf.classList.add("drag-over");
+      setDropoverExpanded(true);
+    });
+
+    el.dropoverShelf.addEventListener("dragleave", (e) => {
+      if (el.dropoverShelf.contains(e.relatedTarget)) return;
+      el.dropoverShelf.classList.remove("drag-over");
+      if (!state.dropover.pinned) {
+        clearTimeout(dropoverCollapseTimer);
+        dropoverCollapseTimer = setTimeout(() => {
+          if (!state.dropover.pinned && el.dropoverShelf && !el.dropoverShelf.matches(":hover")) {
+            setDropoverExpanded(false);
+          }
+        }, 320);
+      }
+    });
+
+    el.dropoverShelf.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      el.dropoverShelf.classList.remove("drag-over");
+      if (activeDragItems && activeDragItems.source !== "dropover") {
+        const items = activeDragItems.items;
+        endInternalDrag();
+        addItemsToDropover(items);
+        return;
+      }
+      endInternalDrag();
+      const osFiles = Array.from(e.dataTransfer?.files || []);
+      const nativePaths = osFiles.map((f) => f.path).filter(Boolean);
+      if (nativePaths.length) {
+        try {
+          const res = await api("/api/fs/inspect-paths", { paths: nativePaths });
+          if (res.items && res.items.length) addItemsToDropover(res.items);
+        } catch {}
+      }
+    });
+
+    // Cho phép kéo từ kệ Dropover thả thẳng vào vùng lưới ảnh của thư mục đang mở (mặc định COPY)
+    if (el.gridWrap) {
+      el.gridWrap.addEventListener("dragover", (e) => {
+        if (!activeDragItems || activeDragItems.source !== "dropover") return;
+        if (!isLocalFolderActive()) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = e.shiftKey ? "move" : "copy";
+      });
+      el.gridWrap.addEventListener("drop", async (e) => {
+        if (!activeDragItems || activeDragItems.source !== "dropover") return;
+        if (!isLocalFolderActive()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        await dropInternalItemsIntoFolder(state.currentFolder, { shiftKey: e.shiftKey, altKey: e.altKey });
+      });
+    }
+
+    if (el.btnDropoverSelectAll) {
+      el.btnDropoverSelectAll.onclick = () => toggleSelectAllDropoverItems();
+    }
+
+    if (el.btnDropoverPin) {
+      el.btnDropoverPin.onclick = () => {
+        state.dropover.pinned = !state.dropover.pinned;
+        if (state.dropover.pinned) setDropoverExpanded(true);
+        renderDropoverShelf();
+      };
+    }
+
+    if (el.btnDropoverClear) {
+      el.btnDropoverClear.onclick = () => {
+        state.dropover.items = [];
+        state.dropover.selectedPaths.clear();
+        state.dropover.lastSelectedIdx = -1;
+        renderDropoverShelf();
+      };
+    }
+
+    const applyDropoverToCurrent = async (mode) => {
+      if (!isLocalFolderActive() || !state.dropover.items.length) return;
+      const targetItems = getDropoverTargetItems();
+      if (!targetItems.length) return;
+      const sources = targetItems.map((it) => it.path);
+      try {
+        const data = await executePasteWithConflictCheck({
+          mode,
+          sourcePaths: sources,
+          destDir: state.currentFolder,
+          busyMsg: mode === "cut" ? "Đang di chuyển từ Dropover…" : "Đang sao chép từ Dropover…",
+        });
+        if (!data) return;
+        if (data.favorites) ftState.favorites = data.favorites;
+        if (data.folderColors) {
+          const nextMap = {};
+          Object.entries(data.folderColors).forEach(([k, v]) => {
+            nextMap[normFolderPathKey(k)] = v;
+          });
+          ftState.folderColors = nextMap;
+        }
+        if (mode === "cut" && (data.pastedCount > 0 || data.skippedCount > 0)) {
+          const movedKeys = new Set(sources.map((p) => normFolderPathKey(p)));
+          state.dropover.items = state.dropover.items.filter((it) => !movedKeys.has(normFolderPathKey(it.path)));
+          movedKeys.forEach((k) => state.dropover.selectedPaths.delete(k));
+        }
+        ftState.childrenCache.clear();
+        applyServerState(data, true);
+        renderFolderTree();
+      } catch (err) {
+        showToast(err.message || "Không thể thực hiện thao tác Dropover.");
+      }
+    };
+
+    if (el.btnDropoverMoveHere) {
+      el.btnDropoverMoveHere.onclick = () => applyDropoverToCurrent("cut");
+    }
+    if (el.btnDropoverCopyHere) {
+      el.btnDropoverCopyHere.onclick = () => applyDropoverToCurrent("copy");
+    }
+    if (el.btnDropoverShare) {
+      el.btnDropoverShare.onclick = () => {
+        const filePaths = getDropoverTargetItems().filter((it) => !it.isDir).map((it) => it.path);
+        shareRawFilePaths(filePaths, el.btnDropoverShare);
+      };
+    }
+  }
 
   function normSearchText(text) {
     return String(text || "")
+      .normalize("NFC")
       .toLowerCase()
       .replace(/đ/g, "d")
       .normalize("NFKD")
-      .replace(/[\u0300-\u036f]/g, "");
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[_\-./\\()[\]{}|,]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function matchesSearchQuery(name, rawQuery) {
+    const q = String(rawQuery || "").trim();
+    if (!q) return true;
+    const nameNfc = String(name || "").normalize("NFC").toLowerCase();
+    const qNfc = q.normalize("NFC").toLowerCase();
+    if (nameNfc.includes(qNfc)) return true;
+
+    const nameNorm = normSearchText(name);
+    const qNorm = normSearchText(q);
+    if (!qNorm) return true;
+    if (nameNorm.includes(qNorm)) return true;
+
+    const nameCompact = nameNorm.replace(/\s+/g, "");
+    const qCompact = qNorm.replace(/\s+/g, "");
+    if (qCompact && nameCompact.includes(qCompact)) return true;
+
+    const tokens = qNorm.split(" ").filter(Boolean);
+    if (tokens.length > 1 && tokens.every((tok) => nameNorm.includes(tok))) return true;
+    return false;
   }
 
   function isLocalFolderActive() {
-    return !!(state.currentFolder && !state.currentFolder.startsWith("apple_photos://"));
+    return !!state.currentFolder;
   }
 
   function canPasteIntoFolder(folderPath) {
-    return !!(
-      folderPath &&
-      !folderPath.startsWith("apple_photos://") &&
-      state.fileClipboard.paths.length > 0
-    );
+    return !!(folderPath && state.fileClipboard.paths.length > 0);
   }
 
   function canPasteIntoCurrentFolder() {
@@ -3439,7 +4209,7 @@
 
   function openNewFolderModal(parentPath = null) {
     const parent = parentPath || (isLocalFolderActive() ? state.currentFolder : ftState.home || "");
-    if (!parent || parent.startsWith("apple_photos://")) {
+    if (!parent) {
       showToast("Hãy chọn một thư mục trên máy tính trước khi tạo thư mục mới.");
       return;
     }
@@ -3463,6 +4233,7 @@
     hideContextMenu();
     folderPromptMode = "network";
     newFolderTargetParent = null;
+    renameFolderTargetPath = null;
     const h2 = el.newFolderModalBackdrop.querySelector("h2");
     if (h2) h2.textContent = "Kết nối ổ đĩa mạng";
     const isWin = state.platform === "win32";
@@ -3478,9 +4249,32 @@
     requestAnimationFrame(() => el.inpNewFolder.focus());
   }
 
+  function openRenameFolderModal(folderPath, currentName = "") {
+    if (!folderPath) return;
+    hideContextMenu();
+    folderPromptMode = "rename-folder";
+    newFolderTargetParent = null;
+    renameFolderTargetPath = folderPath;
+    const curName = currentName || folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath;
+    const h2 = el.newFolderModalBackdrop.querySelector("h2");
+    if (h2) h2.textContent = "Đổi tên thư mục";
+    if (el.newFolderSub) {
+      el.newFolderSub.textContent = `Nhập tên mới cho thư mục "${curName}"`;
+    }
+    el.inpNewFolder.placeholder = "Nhập tên thư mục mới…";
+    el.inpNewFolder.value = curName;
+    el.btnConfirmNewFolder.textContent = "Đổi tên";
+    el.newFolderModalBackdrop.classList.remove("hidden");
+    requestAnimationFrame(() => {
+      el.inpNewFolder.focus();
+      el.inpNewFolder.select();
+    });
+  }
+
   function closeNewFolderModal() {
     el.newFolderModalBackdrop.classList.add("hidden");
     newFolderTargetParent = null;
+    renameFolderTargetPath = null;
     folderPromptMode = "mkdir";
   }
 
@@ -3490,6 +4284,49 @@
       el.inpNewFolder.focus();
       return;
     }
+    if (folderPromptMode === "rename-folder") {
+      const targetPath = renameFolderTargetPath;
+      if (!targetPath) return;
+      try {
+        const res = await api(
+          "/api/fs/rename-folder",
+          { path: targetPath, newName: val },
+          "Đang đổi tên thư mục…"
+        );
+        closeNewFolderModal();
+        if (res.favorites) ftState.favorites = res.favorites;
+        if (res.folderColors) {
+          const nextMap = {};
+          Object.entries(res.folderColors).forEach(([k, v]) => {
+            nextMap[normFolderPathKey(k)] = v;
+          });
+          ftState.folderColors = nextMap;
+        }
+        if (res.oldPath && res.newPath) {
+          state.dropover.items.forEach((it) => {
+            if (normFolderPathKey(it.path) === normFolderPathKey(res.oldPath)) {
+              it.path = res.newPath;
+              it.name = res.name || it.name;
+            }
+          });
+        }
+        ftState.childrenCache.clear();
+        if (res.oldPath && res.newPath && ftState.expanded.has(res.oldPath)) {
+          ftState.expanded.delete(res.oldPath);
+          ftState.expanded.add(res.newPath);
+        }
+        applyServerState(res, true);
+        if (res.newPath) {
+          await revealFolderInTree(res.newPath);
+        } else {
+          renderFolderTree();
+        }
+      } catch (err) {
+        showToast(err.message || "Không thể đổi tên thư mục.");
+      }
+      return;
+    }
+
     if (folderPromptMode === "network") {
       try {
         const res = await api("/api/fs/connect-network", { address: val }, "Đang kết nối ổ đĩa mạng…");
@@ -3547,14 +4384,33 @@
     }
     state.fileClipboard = {
       mode: mode === "cut" ? "cut" : "copy",
+      kind: "file",
       paths: localDocs.map((d) => d.filePath),
       names: localDocs.map((d) => d.name),
     };
     renderPhotoGrid();
+    renderFolderTree();
     const pasteKey = state.platform === "darwin" ? "⌘V" : "Ctrl+V";
-    const verb = mode === "cut" ? "cắt" : "sao chép";
+    const verb = mode === "cut" ? "Cut" : "Copy";
     showToast(
-      `Đã ${verb} ${localDocs.length} ảnh — chuyển sang thư mục đích rồi bấm ${pasteKey} để dán.`
+      `Đã ${verb} ${localDocs.length} ảnh — chuyển sang thư mục đích rồi bấm ${pasteKey} để Paste.`
+    );
+  }
+
+  function copyOrCutFolder(mode, folderPath, label = "") {
+    if (!folderPath) return;
+    const name = label || folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath;
+    state.fileClipboard = {
+      mode: mode === "cut" ? "cut" : "copy",
+      kind: "folder",
+      paths: [folderPath],
+      names: [name],
+    };
+    renderPhotoGrid();
+    renderFolderTree();
+    const verb = mode === "cut" ? "Cut" : "Copy";
+    showToast(
+      `Đã ${verb} thư mục "${name}" — nhấp chuột phải vào thư mục đích rồi chọn Paste.`
     );
   }
 
@@ -3562,26 +4418,58 @@
     const targetDir = destDir || state.currentFolder;
     if (!canPasteIntoFolder(targetDir)) {
       if (!state.fileClipboard.paths.length) {
-        showToast("Chưa có ảnh nào được sao chép hoặc cắt.");
+        showToast("Chưa có ảnh hoặc thư mục nào được sao chép hoặc cắt.");
       } else {
-        showToast("Hãy chọn một thư mục trên máy tính để dán ảnh.");
+        showToast("Hãy chọn một thư mục trên máy tính để dán.");
       }
       return;
     }
 
     const mode = state.fileClipboard.mode || "copy";
+    const isFolderClip = state.fileClipboard.kind === "folder";
     const sources = [...state.fileClipboard.paths];
+    const busyMsg = isFolderClip
+      ? mode === "cut"
+        ? "Đang di chuyển thư mục…"
+        : "Đang sao chép thư mục…"
+      : mode === "cut"
+        ? "Đang di chuyển ảnh…"
+        : "Đang sao chép ảnh…";
     try {
-      const data = await api(
-        "/api/fs/paste",
-        { mode, sourcePaths: sources, destDir: targetDir },
-        mode === "cut" ? "Đang di chuyển ảnh…" : "Đang sao chép ảnh…"
-      );
+      const data = await executePasteWithConflictCheck({
+        mode,
+        sourcePaths: sources,
+        destDir: targetDir,
+        busyMsg,
+      });
+      if (!data) return;
       if (mode === "cut" && (data.pastedCount > 0 || data.skippedCount > 0)) {
-        state.fileClipboard = { mode: null, paths: [], names: [] };
+        state.fileClipboard = { mode: null, kind: null, paths: [], names: [] };
+      }
+      if (data.favorites) ftState.favorites = data.favorites;
+      if (data.folderColors) {
+        const nextMap = {};
+        Object.entries(data.folderColors).forEach(([k, v]) => {
+          nextMap[normFolderPathKey(k)] = v;
+        });
+        ftState.folderColors = nextMap;
       }
       const pastedSet = new Set(data.pastedPaths || []);
       applyServerState(data, true);
+      if (data.pastedFolders > 0) {
+        ftState.childrenCache.clear();
+        ftState.expanded.add(targetDir);
+        try {
+          const ch = await api(`/api/fs/children?path=${encodeURIComponent(targetDir)}`);
+          ftState.childrenCache.set(targetDir, ch.folders || []);
+        } catch {}
+        if (data.pastedPaths && data.pastedPaths.length) {
+          await revealFolderInTree(data.pastedPaths[0]);
+        } else {
+          renderFolderTree();
+        }
+        return;
+      }
       if (pastedSet.size > 0 && state.currentFolder === targetDir) {
         const matched = state.documents.filter((d) => d.filePath && pastedSet.has(d.filePath));
         if (matched.length) {
@@ -3600,7 +4488,7 @@
       }
       renderFolderTree();
     } catch (err) {
-      showToast(err.message || "Không thể dán ảnh vào thư mục đích.");
+      showToast(err.message || "Không thể dán vào thư mục đích.");
     }
   }
 
@@ -3611,6 +4499,46 @@
         const sep = document.createElement("div");
         sep.className = "ctx-sep";
         el.imgContextMenu.appendChild(sep);
+        return;
+      }
+      if (it.colorPicker) {
+        const sec = document.createElement("div");
+        sec.className = "ctx-color-section";
+        const lbl = document.createElement("div");
+        lbl.className = "ctx-color-label";
+        lbl.textContent = it.label || "Tô màu thư mục";
+        const row = document.createElement("div");
+        row.className = "ctx-color-swatches";
+        const currentCol = it.currentColor || "";
+        FOLDER_COLOR_OPTIONS.forEach((opt) => {
+          const sw = document.createElement("button");
+          sw.type = "button";
+          sw.className = "ctx-color-swatch" + (currentCol === opt.key ? " selected" : "");
+          sw.style.background = opt.hex;
+          sw.title = opt.label;
+          sw.onclick = (ev) => {
+            ev.stopPropagation();
+            hideContextMenu();
+            it.onPick(currentCol === opt.key ? "" : opt.key);
+          };
+          row.appendChild(sw);
+        });
+        if (currentCol) {
+          const rst = document.createElement("button");
+          rst.type = "button";
+          rst.className = "ctx-color-swatch swatch-reset";
+          rst.textContent = "✕";
+          rst.title = "Bỏ tô màu (về mặc định)";
+          rst.onclick = (ev) => {
+            ev.stopPropagation();
+            hideContextMenu();
+            it.onPick("");
+          };
+          row.appendChild(rst);
+        }
+        sec.appendChild(lbl);
+        sec.appendChild(row);
+        el.imgContextMenu.appendChild(sec);
         return;
       }
       const btn = document.createElement("button");
@@ -3650,7 +4578,7 @@
     }
     if (canPasteIntoCurrentFolder()) {
       items.push({
-        label: `Dán ${state.fileClipboard.paths.length} ảnh vào đây`,
+        label: "Paste",
         shortcut: state.platform === "darwin" ? "⌘V" : "Ctrl+V",
         action: () => pasteImagesToFolder(state.currentFolder),
       });
@@ -3672,6 +4600,11 @@
 
   let fsSearchTimer = null;
 
+  function hideFsSearchPopover() {
+    if (el.fsSearchPopover) el.fsSearchPopover.classList.add("hidden");
+    searchPopoverActiveIdx = -1;
+  }
+
   function focusFsSearch() {
     if (state.mode === "pdf") switchMode("edit");
     if (state.folderSidebarCollapsed) {
@@ -3681,6 +4614,9 @@
     if (el.fsSearchInput) {
       el.fsSearchInput.focus();
       el.fsSearchInput.select();
+      if ((state.fsSearch.query || "").trim()) {
+        renderFsSearchPopover();
+      }
     }
   }
 
@@ -3694,14 +4630,15 @@
     state.fsSearch.files = [];
     if (el.fsSearchInput) el.fsSearchInput.value = "";
     if (el.btnClearFsSearch) el.btnClearFsSearch.classList.add("hidden");
+    hideFsSearchPopover();
     renderPhotoGrid();
     renderFolderBreadcrumb();
-    renderFolderTree();
   }
 
   function triggerFsSearch(rawQuery) {
     const q = String(rawQuery || "").trim();
     state.fsSearch.query = q;
+    searchPopoverActiveIdx = -1;
     if (el.btnClearFsSearch) el.btnClearFsSearch.classList.toggle("hidden", !q);
     renderPhotoGrid();
     renderFolderBreadcrumb();
@@ -3711,19 +4648,17 @@
       state.fsSearch.loading = false;
       state.fsSearch.folders = [];
       state.fsSearch.files = [];
-      renderFolderTree();
+      hideFsSearchPopover();
       return;
     }
 
     state.fsSearch.loading = true;
-    renderFolderTree();
+    renderFsSearchPopover();
     const seq = ++state.fsSearch.reqSeq;
     fsSearchTimer = setTimeout(async () => {
       try {
-        const rootParam = isLocalFolderActive()
-          ? `&root=${encodeURIComponent(state.currentFolder)}`
-          : "";
-        const res = await api(`/api/fs/search?q=${encodeURIComponent(q)}${rootParam}`);
+        // Không giới hạn root cứng để backend tự quét thư mục hiện tại + Yêu thích + Đám mây (bỏ dấu & có dấu tiếng Việt)
+        const res = await api(`/api/fs/search?q=${encodeURIComponent(q)}`);
         if (seq !== state.fsSearch.reqSeq) return;
         state.fsSearch.folders = res.folders || [];
         state.fsSearch.files = res.files || [];
@@ -3734,60 +4669,107 @@
       } finally {
         if (seq === state.fsSearch.reqSeq) {
           state.fsSearch.loading = false;
-          renderFolderTree();
+          renderFsSearchPopover();
         }
       }
-    }, 180);
+    }, 140);
   }
 
-  function renderFsSearchResults() {
-    const q = (state.fsSearch.query || "").trim();
-    const qNorm = normSearchText(q);
+  function updateSearchPopoverHighlight() {
+    if (!el.fsSearchPopover) return;
+    const rows = [...el.fsSearchPopover.querySelectorAll(".ft-search-row")];
+    rows.forEach((r, idx) => {
+      const isAct = idx === searchPopoverActiveIdx;
+      r.classList.toggle("kbd-active", isAct);
+      if (isAct) r.scrollIntoView({ block: "nearest" });
+    });
+  }
 
-    // Gộp thêm thư mục Yêu thích & album Apple Photos khớp tên để tìm nhanh tức thời
+  function renderFsSearchPopover() {
+    if (!el.fsSearchPopover) return;
+    const q = (state.fsSearch.query || "").trim();
+    if (!q) {
+      hideFsSearchPopover();
+      return;
+    }
+
+    el.fsSearchPopover.innerHTML = "";
+    el.fsSearchPopover.classList.remove("hidden");
+
+    // 1. Gộp thư mục Yêu thích, Đám mây, Ổ đĩa & kết quả sâu từ backend (khớp cả có dấu & không dấu tiếng Việt)
     const matchedFolders = [];
-    const seenPath = new Set();
+    const seenFolderPath = new Set();
     const pushFolder = (name, path, parentName) => {
-      if (!path || seenPath.has(path)) return;
-      seenPath.add(path);
+      const key = (path || "").toLowerCase();
+      if (!key || seenFolderPath.has(key)) return;
+      seenFolderPath.add(key);
       matchedFolders.push({ name, path, parentName });
     };
     ftState.favorites.forEach((fav) => {
-      if (normSearchText(fav.name).includes(qNorm)) pushFolder(fav.name, fav.path, "Yêu thích");
+      if (matchesSearchQuery(fav.name, q)) pushFolder(fav.name, fav.path, "Yêu thích");
     });
     ftState.cloudDrives.forEach((cd) => {
-      if (normSearchText(cd.name).includes(qNorm)) pushFolder(cd.name, cd.path, "Đám mây");
+      if (matchesSearchQuery(cd.name, q)) pushFolder(cd.name, cd.path, "Đám mây");
+    });
+    ftState.volumes.forEach((vol) => {
+      if (matchesSearchQuery(vol.name, q)) pushFolder(vol.name, vol.path, "Thiết bị");
     });
     ftState.networkDrives.forEach((nd) => {
-      if (normSearchText(nd.name).includes(qNorm)) pushFolder(nd.name, nd.path, "Thiết bị");
+      if (matchesSearchQuery(nd.name, q)) pushFolder(nd.name, nd.path, "Thiết bị");
     });
     state.fsSearch.folders.forEach((f) => pushFolder(f.name, f.path, f.parentName || ""));
 
-    const matchedFiles = state.fsSearch.files || [];
+    // 2. Gộp ảnh ngay trong thư mục đang mở (tức thời 0ms) + ảnh từ toàn bộ cây tìm kiếm backend
+    const matchedFiles = [];
+    const seenFilePath = new Set();
+    const pushFile = (item) => {
+      const key = (item.path || item.docId || item.name || "").toLowerCase();
+      if (!key || seenFilePath.has(key)) return;
+      seenFilePath.add(key);
+      matchedFiles.push(item);
+    };
+    const curDirLabel = state.currentFolder
+      ? state.currentFolder.split(/[\\/]/).filter(Boolean).pop() || state.currentFolder
+      : "Thư mục hiện tại";
+    state.documents.forEach((doc) => {
+      if (matchesSearchQuery(doc.name, q)) {
+        pushFile({
+          name: doc.name,
+          path: doc.filePath || "",
+          dirPath: state.currentFolder || "",
+          dirName: curDirLabel,
+          fileSize: doc.fileSize,
+          docId: doc.id,
+        });
+      }
+    });
+    (state.fsSearch.files || []).forEach((file) => pushFile(file));
 
     if (matchedFolders.length) {
       const t = document.createElement("div");
       t.className = "ft-section-title";
       t.textContent = `Thư mục (${matchedFolders.length})`;
-      el.folderTreeBody.appendChild(t);
+      el.fsSearchPopover.appendChild(t);
 
-      matchedFolders.forEach((f) => {
+      matchedFolders.slice(0, 30).forEach((f) => {
         const row = document.createElement("div");
         row.className = "ft-search-row";
         row.title = f.path;
         row.innerHTML = `${ftIconSvg("folder")}<div class="ft-search-text"><span class="ft-search-name">${escapeHtml(
           f.name
         )}</span>${f.parentName ? `<span class="ft-search-meta">${escapeHtml(f.parentName)}</span>` : ""}</div>`;
-        row.onclick = () => {
+        row.onclick = async () => {
           clearFsSearch();
-          browseFolderPath(f.path);
+          activeNavPane = "grid";
+          await browseFolderPath(f.path);
+          await revealFolderInTree(f.path);
         };
         row.addEventListener("contextmenu", (e) => {
           e.preventDefault();
           e.stopPropagation();
           openFolderContextMenu(e.clientX, e.clientY, f.path, f.name);
         });
-        el.folderTreeBody.appendChild(row);
+        el.fsSearchPopover.appendChild(row);
       });
     }
 
@@ -3795,12 +4777,12 @@
       const t = document.createElement("div");
       t.className = "ft-section-title";
       t.textContent = `File ảnh (${matchedFiles.length})`;
-      el.folderTreeBody.appendChild(t);
+      el.fsSearchPopover.appendChild(t);
 
-      matchedFiles.forEach((file) => {
+      matchedFiles.slice(0, 45).forEach((file) => {
         const row = document.createElement("div");
         row.className = "ft-search-row";
-        row.title = file.name;
+        row.title = file.path || file.name;
         const sizeLabel = formatFileSize(file.fileSize);
         const sub = [file.dirName, sizeLabel].filter(Boolean).join(" • ");
         row.innerHTML = `<svg class="ft-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg><div class="ft-search-text"><span class="ft-search-name">${escapeHtml(
@@ -3808,12 +4790,19 @@
         )}</span>${sub ? `<span class="ft-search-meta">${escapeHtml(sub)}</span>` : ""}</div>`;
         row.onclick = async () => {
           const targetFilePath = file.path;
+          const targetDocId = file.docId || "";
           const targetDir = file.dirPath;
           clearFsSearch();
-          if (state.currentFolder !== targetDir) {
+          activeNavPane = "grid";
+          if (targetDir && state.currentFolder !== targetDir) {
             await browseFolderPath(targetDir, { force: false });
           }
-          const idx = state.documents.findIndex((d) => d.filePath === targetFilePath);
+          if (targetDir) {
+            await revealFolderInTree(targetDir);
+          }
+          const idx = state.documents.findIndex(
+            (d) => (targetFilePath && d.filePath === targetFilePath) || (targetDocId && d.id === targetDocId)
+          );
           if (idx >= 0) {
             state.checkedIds = new Set([state.documents[idx].id]);
             state.lastCheckedIdx = idx;
@@ -3827,8 +4816,16 @@
             });
           }
         };
-        el.folderTreeBody.appendChild(row);
+        el.fsSearchPopover.appendChild(row);
       });
+    }
+
+    if (state.fsSearch.loading && (matchedFolders.length || matchedFiles.length)) {
+      const hint = document.createElement("div");
+      hint.className = "ft-search-empty";
+      hint.style.padding = "8px 10px";
+      hint.textContent = "Đang tìm thêm trong các thư mục con…";
+      el.fsSearchPopover.appendChild(hint);
     }
 
     if (!matchedFolders.length && !matchedFiles.length) {
@@ -3837,14 +4834,18 @@
       empty.textContent = state.fsSearch.loading
         ? "Đang tìm kiếm…"
         : `Không tìm thấy thư mục hay file ảnh khớp "${q}"`;
-      el.folderTreeBody.appendChild(empty);
+      el.fsSearchPopover.appendChild(empty);
+    }
+
+    if (searchPopoverActiveIdx >= 0) {
+      updateSearchPopoverHighlight();
     }
   }
 
   function isFavoriteFolder(folderPath) {
     if (!folderPath) return false;
-    const norm = folderPath.toLowerCase();
-    return ftState.favorites.some((f) => (f.path || "").toLowerCase() === norm);
+    const norm = normFolderPathKey(folderPath);
+    return ftState.favorites.some((f) => normFolderPathKey(f.path || "") === norm);
   }
 
   async function addFavoriteFolder(folderPath, name = "") {
@@ -3881,9 +4882,16 @@
     }
   }
 
+  function isRootDrivePath(p) {
+    if (!p) return true;
+    const cleaned = String(p).replace(/\\/g, "/");
+    return cleaned === "/" || /^[a-z]:\/?$/i.test(cleaned);
+  }
+
   function openFolderContextMenu(clientX, clientY, folderPath, label = "") {
     if (!folderPath) return;
-    const isLocal = !folderPath.startsWith("apple_photos://");
+    const isLocal = true;
+    const isRoot = isRootDrivePath(folderPath);
     const isDef = isDefaultStartupFolder(folderPath);
     const isFav = isFavoriteFolder(folderPath);
     const items = [
@@ -3899,10 +4907,41 @@
             },
           ]
         : []),
+      ...(isLocal && !isRoot
+        ? [
+            {
+              label: "Đưa vào kệ Dropover",
+              action: () =>
+                addItemsToDropover([
+                  {
+                    path: folderPath,
+                    name: label || folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath,
+                    isDir: true,
+                    isImage: false,
+                    ext: "",
+                    fileSize: null,
+                  },
+                ]),
+            },
+            { sep: true },
+            {
+              label: "Đổi tên thư mục…",
+              action: () => openRenameFolderModal(folderPath, label),
+            },
+            {
+              label: "Copy",
+              action: () => copyOrCutFolder("copy", folderPath, label),
+            },
+            {
+              label: "Cut",
+              action: () => copyOrCutFolder("cut", folderPath, label),
+            },
+          ]
+        : []),
       ...(isLocal && canPasteIntoFolder(folderPath)
         ? [
             {
-              label: `Dán ${state.fileClipboard.paths.length} ảnh vào thư mục này`,
+              label: "Paste",
               action: () => pasteImagesToFolder(folderPath),
             },
           ]
@@ -3910,6 +4949,13 @@
       { sep: true },
       ...(isLocal
         ? [
+            {
+              colorPicker: true,
+              label: "Tô màu thư mục",
+              currentColor: getFolderColor(folderPath),
+              onPick: (colKey) => setFolderColor(folderPath, colKey),
+            },
+            { sep: true },
             isFav
               ? {
                   label: "Gỡ khỏi mục Yêu thích",
@@ -3927,7 +4973,7 @@
             action: () => setDefaultStartupFolder("", ""),
           }
         : {
-            label: "★ Đặt làm thư mục mặc định khi mở ứng dụng",
+            label: "Đặt làm thư mục mặc định khi mở ứng dụng",
             action: () => setDefaultStartupFolder(folderPath, label),
           },
     ];
@@ -3935,18 +4981,151 @@
     showPopupContextMenu(clientX, clientY, items);
   }
 
-  function renderFolderTreeNode(node, depth = 0) {
+  function renderFolderTreeNode(node, depth = 0, opts = {}) {
     const wrap = document.createElement("div");
     wrap.className = "ft-node";
 
     const isExpanded = ftState.expanded.has(node.path);
-    const isActive = state.currentFolder && state.currentFolder === node.path;
+    const isActive =
+      state.currentFolder && normFolderPathKey(state.currentFolder) === normFolderPathKey(node.path);
     const isDef = isDefaultStartupFolder(node.path);
+    const folderColor = getFolderColor(node.path);
+    const isCutFolder =
+      state.fileClipboard.mode === "cut" &&
+      state.fileClipboard.kind === "folder" &&
+      state.fileClipboard.paths.some((p) => normFolderPathKey(p) === normFolderPathKey(node.path));
 
     const row = document.createElement("div");
-    row.className = "ft-row" + (isActive ? " active" : "");
+    row.className =
+      "ft-row" +
+      (isActive ? " active" : "") +
+      (folderColor ? " has-folder-color" : "") +
+      (isCutFolder ? " is-cut" : "");
+    row.dataset.path = node.path;
+    row.dataset.hasChildren = node.hasChildren ? "1" : "0";
+    if (folderColor) row.dataset.folderColor = folderColor;
     row.style.paddingLeft = `${6 + depth * 14}px`;
     row.title = isDef ? `${node.path} (Thư mục mặc định khi mở)` : node.path;
+
+    // Cho phép kéo thả sắp xếp mục Yêu thích & kéo thư mục vào kệ Dropover + thả ảnh/file vào bất kỳ thư mục nào trên cây
+    const canDragAsFolder = !isRootDrivePath(node.path);
+    if (opts.isFavRoot && typeof opts.favIndex === "number") {
+      const myIdx = opts.favIndex;
+      row.draggable = true;
+      row.addEventListener("dragstart", (e) => {
+        dragFavIdx = myIdx;
+        if (canDragAsFolder) {
+          beginInternalDrag(
+            [{ path: node.path, name: node.name, isDir: true, isImage: false, ext: "", fileSize: null }],
+            "sidebar"
+          );
+        }
+        row.classList.add("fav-dragging");
+        e.dataTransfer.effectAllowed = "copyMove";
+        e.dataTransfer.setData("text/plain", `fav:${myIdx}`);
+      });
+      row.addEventListener("dragover", (e) => {
+        if (dragFavIdx >= 0 && dragFavIdx !== myIdx) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          const r = row.getBoundingClientRect();
+          const isTop = e.clientY < r.top + r.height / 2;
+          row.classList.toggle("fav-drag-over-top", isTop);
+          row.classList.toggle("fav-drag-over-bottom", !isTop);
+          return;
+        }
+        if (activeDragItems && dragFavIdx < 0) {
+          if (activeDragItems.items.some((it) => normFolderPathKey(it.path) === normFolderPathKey(node.path))) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect =
+            activeDragItems.source === "dropover"
+              ? e.shiftKey
+                ? "move"
+                : "copy"
+              : e.altKey
+                ? "copy"
+                : "move";
+          row.classList.add("drop-target-hover");
+        }
+      });
+      row.addEventListener("dragleave", () => {
+        row.classList.remove("fav-drag-over-top", "fav-drag-over-bottom", "drop-target-hover");
+      });
+      row.addEventListener("drop", async (e) => {
+        const isTop = row.classList.contains("fav-drag-over-top");
+        row.classList.remove("fav-drag-over-top", "fav-drag-over-bottom", "drop-target-hover");
+        if (dragFavIdx >= 0 && dragFavIdx !== myIdx) {
+          e.preventDefault();
+          e.stopPropagation();
+          const from = dragFavIdx;
+          dragFavIdx = -1;
+          endInternalDrag();
+          let to = isTop ? myIdx : myIdx + 1;
+          if (from < to) to -= 1;
+          if (from === to) return;
+          const [moved] = ftState.favorites.splice(from, 1);
+          ftState.favorites.splice(to, 0, moved);
+          renderFolderTree();
+          try {
+            const res = await api("/api/fs/favorites/reorder", {
+              paths: ftState.favorites.map((f) => f.path),
+            });
+            if (res && res.favorites) {
+              ftState.favorites = res.favorites;
+              renderFolderTree();
+            }
+          } catch (err) {
+            showToast(err.message || "Không lưu được thứ tự mục Yêu thích.");
+          }
+          return;
+        }
+        if (activeDragItems && dragFavIdx < 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          await dropInternalItemsIntoFolder(node.path, { altKey: e.altKey, shiftKey: e.shiftKey });
+        }
+      });
+      row.addEventListener("dragend", () => {
+        dragFavIdx = -1;
+        endInternalDrag();
+        row.classList.remove("fav-dragging", "fav-drag-over-top", "fav-drag-over-bottom");
+      });
+    } else {
+      if (canDragAsFolder) {
+        row.draggable = true;
+        row.addEventListener("dragstart", (e) => {
+          beginInternalDrag(
+            [{ path: node.path, name: node.name, isDir: true, isImage: false, ext: "", fileSize: null }],
+            "sidebar"
+          );
+          e.dataTransfer.effectAllowed = "copyMove";
+          e.dataTransfer.setData("text/plain", node.path);
+        });
+        row.addEventListener("dragend", () => endInternalDrag());
+      }
+      row.addEventListener("dragover", (e) => {
+        if (!activeDragItems) return;
+        if (activeDragItems.items.some((it) => normFolderPathKey(it.path) === normFolderPathKey(node.path))) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect =
+          activeDragItems.source === "dropover"
+            ? e.shiftKey
+              ? "move"
+              : "copy"
+            : e.altKey
+              ? "copy"
+              : "move";
+        row.classList.add("drop-target-hover");
+      });
+      row.addEventListener("dragleave", () => row.classList.remove("drop-target-hover"));
+      row.addEventListener("drop", async (e) => {
+        row.classList.remove("drop-target-hover");
+        if (!activeDragItems) return;
+        e.preventDefault();
+        e.stopPropagation();
+        await dropInternalItemsIntoFolder(node.path, { altKey: e.altKey, shiftKey: e.shiftKey });
+      });
+    }
 
     const chev = document.createElement("button");
     chev.type = "button";
@@ -3982,14 +5161,16 @@
     row.appendChild(iconWrap.firstElementChild);
     row.appendChild(lbl);
     if (isDef) {
-      const star = document.createElement("span");
-      star.className = "ft-star-badge";
-      star.textContent = "★";
-      star.title = "Thư mục mặc định khi mở ứng dụng";
-      row.appendChild(star);
+      const badge = document.createElement("span");
+      badge.className = "ft-star-badge";
+      badge.innerHTML =
+        '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>';
+      badge.title = "Thư mục mặc định khi mở ứng dụng";
+      row.appendChild(badge);
     }
 
     row.addEventListener("click", () => {
+      activeNavPane = "tree";
       browseFolderPath(node.path);
     });
     row.addEventListener("dblclick", (e) => {
@@ -4021,11 +5202,6 @@
     if (!el.folderTreeBody) return;
     el.folderTreeBody.innerHTML = "";
 
-    if ((state.fsSearch.query || "").trim()) {
-      renderFsSearchResults();
-      return;
-    }
-
     // 1. Yêu thích (đưa lên đầu tiên, cho phép thêm nhiều thư mục vào Yêu thích)
     const favHdr = document.createElement("div");
     favHdr.className = "ft-section-header";
@@ -4044,7 +5220,9 @@
     favHdr.appendChild(favTitle);
     favHdr.appendChild(favAddBtn);
     el.folderTreeBody.appendChild(favHdr);
-    ftState.favorites.forEach((fav) => el.folderTreeBody.appendChild(renderFolderTreeNode(fav, 0)));
+    ftState.favorites.forEach((fav, idx) =>
+      el.folderTreeBody.appendChild(renderFolderTreeNode(fav, 0, { isFavRoot: true, favIndex: idx }))
+    );
 
     // 2. Đám mây (Google Drive, OneDrive, iCloud Drive, Dropbox)
     if (ftState.cloudDrives.length) {
@@ -4074,33 +5252,291 @@
   }
 
   function renderFolderBreadcrumb() {
-    if (!el.folderBar) return;
-    if (!state.currentFolder || state.mode !== "edit") {
-      el.folderBar.classList.add("hidden");
-      return;
+    const folderTitle = state.currentFolder
+      ? state.currentFolder.split(/[\\/]/).filter(Boolean).pop() || state.currentFolder
+      : "PicCrop";
+    if (el.topbarFolderName) {
+      el.topbarFolderName.textContent = folderTitle;
+      el.topbarFolderName.title = folderTitle;
     }
-    el.folderBar.classList.remove("hidden");
 
-    if (el.btnNewFolderBar) {
-      el.btnNewFolderBar.classList.toggle("hidden", !isLocalFolderActive());
+    if (el.topbarFolderSub) {
+      const qRaw = (state.fsSearch.query || "").trim();
+      if (state.mode === "pdf") {
+        el.topbarFolderSub.textContent = `${getPdfTargetDocs().length} ảnh ghép`;
+      } else if (qRaw) {
+        const visCnt = state.documents.filter((d) => matchesSearchQuery(d.name || "", qRaw)).length;
+        el.topbarFolderSub.textContent = `Tìm thấy ${visCnt} / ${state.documents.length} ảnh`;
+      } else if (state.currentFolder || state.documents.length) {
+        el.topbarFolderSub.textContent = `${state.documents.length} ảnh`;
+      } else {
+        el.topbarFolderSub.textContent = "";
+      }
     }
+
+    if (el.gridZoomPill) {
+      const showZoom =
+        state.mode === "edit" &&
+        state.viewMode === "grid" &&
+        !state.quadCrop.active &&
+        state.documents.length > 0;
+      el.gridZoomPill.classList.toggle("hidden", !showZoom);
+      if (el.btnGridZoomOut) el.btnGridZoomOut.disabled = state.gridTileSize <= 105;
+      if (el.btnGridZoomIn) el.btnGridZoomIn.disabled = state.gridTileSize >= 360;
+    }
+
     if (el.btnSetDefaultFolder) {
-      const isDef = isDefaultStartupFolder(state.currentFolder);
-      el.btnSetDefaultFolder.classList.toggle("active", isDef);
-      el.btnSetDefaultFolder.textContent = isDef ? "★ Mặc định" : "☆ Đặt mặc định";
+      const hasFolder = !!state.currentFolder;
+      const isDef = hasFolder && isDefaultStartupFolder(state.currentFolder);
+      el.btnSetDefaultFolder.disabled = !hasFolder;
+      el.btnSetDefaultFolder.classList.toggle("star-active", isDef);
       el.btnSetDefaultFolder.title = isDef
         ? "Đang là thư mục mở mặc định (bấm để bỏ)"
         : "Đặt thư mục hiện tại làm thư mục mặc định mỗi khi mở ứng dụng";
     }
+  }
 
-    const qRaw = (state.fsSearch.query || "").trim();
-    if (qRaw) {
-      const qNorm = normSearchText(qRaw);
-      const visCnt = state.documents.filter((d) => normSearchText(d.name || "").includes(qNorm)).length;
-      el.folderCountBadge.textContent = `Tìm thấy ${visCnt} / ${state.documents.length} ảnh`;
-    } else {
-      el.folderCountBadge.textContent = `${state.documents.length} ảnh`;
+  function navigateGridByArrow(key, shiftKey = false) {
+    const visibleCards = [...el.photoGrid.querySelectorAll(".photo-card:not(.search-hidden)")];
+    if (!visibleCards.length) return;
+
+    const curDoc = currentDoc();
+    let curPos = curDoc ? visibleCards.findIndex((c) => c.dataset.docId === curDoc.id) : -1;
+    if (curPos < 0 && state.checkedIds.size > 0) {
+      curPos = visibleCards.findIndex((c) => state.checkedIds.has(c.dataset.docId));
     }
+
+    let nextPos = curPos;
+    if (curPos < 0) {
+      nextPos = key === "ArrowLeft" || key === "ArrowUp" ? visibleCards.length - 1 : 0;
+    } else if (key === "ArrowLeft") {
+      nextPos = Math.max(0, curPos - 1);
+    } else if (key === "ArrowRight") {
+      nextPos = Math.min(visibleCards.length - 1, curPos + 1);
+    } else if (key === "ArrowUp" || key === "ArrowDown") {
+      // Nhóm các thẻ theo hàng hiển thị thực tế (tương thích mọi độ rộng cửa sổ & mức zoom lưới)
+      const items = visibleCards.map((card, pos) => {
+        const r = card.getBoundingClientRect();
+        return { pos, top: r.top, cx: (r.left + r.right) / 2 };
+      });
+      const rows = [];
+      items.forEach((it) => {
+        const lastRow = rows[rows.length - 1];
+        if (!lastRow || Math.abs(it.top - lastRow.top) > 16) {
+          rows.push({ top: it.top, items: [it] });
+        } else {
+          lastRow.items.push(it);
+        }
+      });
+      let curRowIdx = -1;
+      let curCx = 0;
+      for (let r = 0; r < rows.length; r++) {
+        const found = rows[r].items.find((it) => it.pos === curPos);
+        if (found) {
+          curRowIdx = r;
+          curCx = found.cx;
+          break;
+        }
+      }
+      const targetRowIdx = key === "ArrowUp" ? curRowIdx - 1 : curRowIdx + 1;
+      if (targetRowIdx >= 0 && targetRowIdx < rows.length) {
+        let best = rows[targetRowIdx].items[0];
+        let bestDist = Math.abs(best.cx - curCx);
+        for (let i = 1; i < rows[targetRowIdx].items.length; i++) {
+          const cand = rows[targetRowIdx].items[i];
+          const d = Math.abs(cand.cx - curCx);
+          if (d < bestDist) {
+            best = cand;
+            bestDist = d;
+          }
+        }
+        nextPos = best.pos;
+      }
+    }
+
+    const targetCard = visibleCards[nextPos];
+    if (!targetCard) return;
+    const targetDocIdx = parseInt(targetCard.dataset.idx, 10);
+    const targetDoc = state.documents[targetDocIdx];
+    if (!targetDoc) return;
+
+    if (shiftKey) {
+      const anchor = state.lastCheckedIdx >= 0 ? state.lastCheckedIdx : Math.max(0, state.selectedIndex);
+      const lo = Math.min(anchor, targetDocIdx);
+      const hi = Math.max(anchor, targetDocIdx);
+      state.checkedIds.clear();
+      for (let i = lo; i <= hi; i++) {
+        const d = state.documents[i];
+        if (d) state.checkedIds.add(d.id);
+      }
+    } else {
+      state.checkedIds = new Set([targetDoc.id]);
+      state.lastCheckedIdx = targetDocIdx;
+    }
+
+    if (targetDocIdx !== state.selectedIndex) {
+      state.selectedIndex = targetDocIdx;
+      renderAll();
+      fetch("/api/select", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ index: targetDocIdx }),
+      }).catch(() => {});
+    } else {
+      renderAll();
+    }
+
+    targetCard.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+
+  async function navigateFolderTreeByArrow(key) {
+    if (!el.folderTreeBody) return;
+    const rows = [...el.folderTreeBody.querySelectorAll(".ft-row[data-path]")];
+    if (!rows.length) return;
+
+    const curIdx = rows.findIndex((r) => r.dataset.path === state.currentFolder);
+
+    if (key === "ArrowDown" || key === "ArrowUp") {
+      let nextIdx;
+      if (curIdx < 0) {
+        nextIdx = key === "ArrowDown" ? 0 : rows.length - 1;
+      } else {
+        nextIdx = Math.max(0, Math.min(rows.length - 1, curIdx + (key === "ArrowDown" ? 1 : -1)));
+      }
+      const nextRow = rows[nextIdx];
+      if (!nextRow) return;
+      nextRow.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      if (nextRow.dataset.path !== state.currentFolder) {
+        activeNavPane = "tree";
+        await browseFolderPath(nextRow.dataset.path, { force: false, silent: true });
+      }
+      return;
+    }
+
+    if (curIdx < 0) return;
+    const curRow = rows[curIdx];
+    const curPath = curRow.dataset.path;
+    const hasChildren = curRow.dataset.hasChildren === "1";
+
+    if (key === "ArrowRight") {
+      if (hasChildren && !ftState.expanded.has(curPath)) {
+        ftState.expanded.add(curPath);
+        if (!ftState.childrenCache.has(curPath)) {
+          try {
+            const res = await api(`/api/fs/children?path=${encodeURIComponent(curPath)}`);
+            ftState.childrenCache.set(curPath, res.folders || []);
+          } catch {
+            ftState.childrenCache.set(curPath, []);
+          }
+        }
+        renderFolderTree();
+      } else if (curIdx + 1 < rows.length) {
+        const nextRow = rows[curIdx + 1];
+        nextRow.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        activeNavPane = "tree";
+        await browseFolderPath(nextRow.dataset.path, { force: false, silent: true });
+      }
+      return;
+    }
+
+    if (key === "ArrowLeft") {
+      if (ftState.expanded.has(curPath)) {
+        ftState.expanded.delete(curPath);
+        renderFolderTree();
+      } else {
+        const parentNode = curRow.closest(".ft-children")?.closest(".ft-node");
+        const parentRow = parentNode?.querySelector(":scope > .ft-row[data-path]");
+        if (parentRow && parentRow.dataset.path) {
+          parentRow.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          activeNavPane = "tree";
+          await browseFolderPath(parentRow.dataset.path, { force: false, silent: true });
+        }
+      }
+    }
+  }
+
+  async function revealFolderInTree(targetPath) {
+    if (!targetPath || !el.folderTreeBody) return;
+    const targetNorm = normFolderPathKey(targetPath);
+    if (!targetNorm) return;
+
+    // 1. Tìm nút gốc sâu nhất chứa targetPath trong Yêu thích / Đám mây / Ổ đĩa / Mạng
+    const allRoots = [
+      ...ftState.favorites,
+      ...ftState.cloudDrives,
+      ...ftState.volumes,
+      ...ftState.networkDrives,
+    ];
+    let bestRoot = null;
+    let bestLen = -1;
+    for (const r of allRoots) {
+      if (!r || !r.path) continue;
+      const rNorm = normFolderPathKey(r.path);
+      if (!rNorm) continue;
+      const exact = targetNorm === rNorm;
+      const prefix =
+        rNorm === "/"
+          ? targetNorm.startsWith("/")
+          : targetNorm.startsWith(rNorm + "/");
+      if ((exact || prefix) && rNorm.length > bestLen) {
+        bestRoot = r;
+        bestLen = rNorm.length;
+      }
+    }
+
+    // 2. Mở rộng từng cấp từ nút gốc xuống đúng thư mục đích (tự tải thư mục con chưa có trong cache)
+    if (bestRoot) {
+      const rootNorm = normFolderPathKey(bestRoot.path);
+      if (targetNorm !== rootNorm) {
+        const relStr =
+          rootNorm === "/"
+            ? targetNorm.slice(1)
+            : targetNorm.slice(rootNorm.length + 1);
+        const segments = relStr.split("/").filter(Boolean);
+        let curNodePath = bestRoot.path;
+
+        for (let i = 0; i < segments.length; i++) {
+          ftState.expanded.add(curNodePath);
+          let children = ftState.childrenCache.get(curNodePath);
+          if (!children) {
+            try {
+              const res = await api(`/api/fs/children?path=${encodeURIComponent(curNodePath)}`);
+              children = res.folders || [];
+              ftState.childrenCache.set(curNodePath, children);
+            } catch {
+              children = [];
+              ftState.childrenCache.set(curNodePath, children);
+            }
+          }
+          const wantSeg = segments[i];
+          const nextChild = children.find((c) => {
+            const cNorm = normFolderPathKey(c.path);
+            const cBase = cNorm.split("/").filter(Boolean).pop() || "";
+            return cBase === wantSeg;
+          });
+          if (!nextChild) break;
+          curNodePath = nextChild.path;
+          if (normFolderPathKey(curNodePath) === targetNorm) break;
+        }
+      }
+    }
+
+    // 3. Hiển thị lại cây thư mục và cuộn tới đúng dòng thư mục đích kèm hiệu ứng định vị
+    if (state.folderSidebarCollapsed && state.mode === "edit") {
+      state.folderSidebarCollapsed = false;
+      syncFolderSidebarVisibility();
+    }
+    renderFolderTree();
+    requestAnimationFrame(() => {
+      const rows = [...el.folderTreeBody.querySelectorAll(".ft-row[data-path]")];
+      const matchRow = rows.find((r) => normFolderPathKey(r.dataset.path) === targetNorm);
+      if (matchRow) {
+        matchRow.scrollIntoView({ block: "center", behavior: "smooth" });
+        matchRow.classList.remove("just-revealed");
+        void matchRow.offsetWidth;
+        matchRow.classList.add("just-revealed");
+      }
+    });
   }
 
   async function browseFolderPath(folderPath, { force = false, silent = false } = {}) {
@@ -4115,8 +5551,10 @@
       if (!ok) return;
     }
 
+    const reqSeq = ++browseSeq;
     try {
       const data = await api("/api/fs/browse", { path: folderPath }, silent ? "" : "Đang mở thư mục…");
+      if (reqSeq !== browseSeq) return;
       hideSingleInfoPopover();
       if (preSingleInspectorVisible !== null) {
         applyInspectorVisibility(preSingleInspectorVisible);
@@ -4153,6 +5591,13 @@
       ftState.volumes = roots.volumes || [];
       ftState.networkDrives = roots.networkDrives || [];
       ftState.home = roots.home || "";
+      if (roots.folderColors && typeof roots.folderColors === "object") {
+        const nextMap = {};
+        Object.entries(roots.folderColors).forEach(([k, v]) => {
+          nextMap[normFolderPathKey(k)] = v;
+        });
+        ftState.folderColors = nextMap;
+      }
       if (roots.savedDefaultFolder !== undefined) {
         state.settings.defaultFolder = roots.savedDefaultFolder || null;
         state.settings.defaultFolderLabel = roots.savedDefaultFolderLabel || "";
@@ -4160,8 +5605,7 @@
       renderFolderTree();
 
       if (autoBrowseIfEmpty && state.documents.length === 0) {
-        const rawSaved = roots.savedDefaultFolder || "";
-        const savedDefault = rawSaved.startsWith("apple_photos://") ? "" : rawSaved;
+        const savedDefault = roots.savedDefaultFolder || "";
         let lastFolder = "";
         try {
           lastFolder = localStorage.getItem("piccrop_last_folder") || "";
@@ -4171,6 +5615,9 @@
           await browseFolderPath(target, { force: true, silent: true });
           if (!state.currentFolder && roots.defaultFolder && target !== roots.defaultFolder) {
             await browseFolderPath(roots.defaultFolder, { force: true, silent: true });
+          }
+          if (state.currentFolder) {
+            await revealFolderInTree(state.currentFolder);
           }
         }
       }
@@ -4191,8 +5638,19 @@
     if (el.btnNewFolderSidebar) {
       el.btnNewFolderSidebar.onclick = () => openNewFolderModal();
     }
-    if (el.btnNewFolderBar) {
-      el.btnNewFolderBar.onclick = () => openNewFolderModal(state.currentFolder);
+    if (el.btnGridZoomOut) {
+      el.btnGridZoomOut.onclick = () => setGridTileSize(state.gridTileSize - 32);
+    }
+    if (el.btnGridZoomIn) {
+      el.btnGridZoomIn.onclick = () => setGridTileSize(state.gridTileSize + 32);
+    }
+    if (el.folderTreeBody) {
+      el.folderTreeBody.addEventListener("mousedown", () => {
+        activeNavPane = "tree";
+      });
+      el.folderTreeBody.addEventListener("focus", () => {
+        activeNavPane = "tree";
+      });
     }
     if (el.btnCloseNewFolder) el.btnCloseNewFolder.onclick = closeNewFolderModal;
     if (el.btnCancelNewFolder) el.btnCancelNewFolder.onclick = closeNewFolderModal;
@@ -4215,10 +5673,29 @@
     }
     if (el.fsSearchInput) {
       el.fsSearchInput.addEventListener("input", (e) => triggerFsSearch(e.target.value));
+      el.fsSearchInput.addEventListener("focus", () => {
+        if ((state.fsSearch.query || "").trim()) renderFsSearchPopover();
+      });
       el.fsSearchInput.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") {
+        const popOpen = el.fsSearchPopover && !el.fsSearchPopover.classList.contains("hidden");
+        const rows = popOpen ? [...el.fsSearchPopover.querySelectorAll(".ft-search-row")] : [];
+        if (e.key === "ArrowDown" && rows.length) {
           e.preventDefault();
-          if (state.fsSearch.query) {
+          searchPopoverActiveIdx = (searchPopoverActiveIdx + 1) % rows.length;
+          updateSearchPopoverHighlight();
+        } else if (e.key === "ArrowUp" && rows.length) {
+          e.preventDefault();
+          searchPopoverActiveIdx = searchPopoverActiveIdx <= 0 ? rows.length - 1 : searchPopoverActiveIdx - 1;
+          updateSearchPopoverHighlight();
+        } else if (e.key === "Enter" && rows.length) {
+          e.preventDefault();
+          const target = rows[searchPopoverActiveIdx >= 0 ? searchPopoverActiveIdx : 0];
+          if (target) target.click();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          if (popOpen) {
+            hideFsSearchPopover();
+          } else if (state.fsSearch.query) {
             clearFsSearch();
           } else {
             el.fsSearchInput.blur();
@@ -4284,10 +5761,17 @@
       };
     }
 
-    // Đóng menu chuột phải & popover thông tin ảnh khi click ra ngoài
+    // Đóng menu chuột phải, popover tìm kiếm & popover thông tin ảnh khi click ra ngoài
     window.addEventListener("mousedown", (e) => {
       if (!el.imgContextMenu.classList.contains("hidden") && !e.target.closest("#imgContextMenu")) {
         hideContextMenu();
+      }
+      if (
+        el.fsSearchPopover &&
+        !el.fsSearchPopover.classList.contains("hidden") &&
+        !e.target.closest("#topbarSearchWrap")
+      ) {
+        hideFsSearchPopover();
       }
       if (
         el.singleInfoPopover &&
@@ -4333,8 +5817,37 @@
         }
       };
     }
+    if (el.btnWinShareOpenWith) {
+      el.btnWinShareOpenWith.onclick = async () => {
+        const paths = [...pendingWinSharePaths];
+        closeWinShareModal();
+        try {
+          const res = await api("/api/share-files", { action: "open_with", paths });
+          showToast(res.message || "Đã mở danh sách ứng dụng để chia sẻ.");
+        } catch (err) {
+          showToast(err.message || "Không mở được hộp thoại chọn ứng dụng.");
+        }
+      };
+    }
+
+    if (el.btnCloseConflict) el.btnCloseConflict.onclick = () => closeConflictModal(null);
+    if (el.btnCancelConflict) el.btnCancelConflict.onclick = () => closeConflictModal(null);
+    if (el.conflictModalBackdrop) {
+      el.conflictModalBackdrop.onclick = (e) => {
+        if (e.target === el.conflictModalBackdrop) closeConflictModal(null);
+      };
+    }
+    if (el.btnConflictKeepBoth) el.btnConflictKeepBoth.onclick = () => closeConflictModal("keep_both");
+    if (el.btnConflictMerge) el.btnConflictMerge.onclick = () => closeConflictModal("merge");
+    if (el.btnConflictOverwrite) el.btnConflictOverwrite.onclick = () => closeConflictModal("overwrite");
+    if (el.btnConflictSkip) el.btnConflictSkip.onclick = () => closeConflictModal("skip");
 
     el.btnToggleInspector.onclick = () => {
+      if (state.mode === "pdf") {
+        applyInspectorVisibility(true);
+        showToast("Thanh công cụ luôn hiển thị ở chế độ Ghép ảnh.");
+        return;
+      }
       const nextVisible = el.rightInspector.classList.contains("collapsed");
       applyInspectorVisibility(nextVisible);
     };
@@ -4401,13 +5914,13 @@
     dragRegions.forEach((region) => {
       region.addEventListener("mousedown", (e) => {
         if (e.button !== 0) return;
-        if (e.target.closest("button, input, select, .segmented, .title-pill")) return;
+        if (e.target.closest("button, input, select, .segmented, .title-pill, .topbar-search-wrap, .grid-zoom-pill")) return;
         if (window.webkit?.messageHandlers?.nativeBridge) {
           window.webkit.messageHandlers.nativeBridge.postMessage({ action: "startDrag" });
         }
       });
       region.addEventListener("dblclick", (e) => {
-        if (e.target.closest("button, input, select, .segmented, .title-pill")) return;
+        if (e.target.closest("button, input, select, .segmented, .title-pill, .topbar-search-wrap, .grid-zoom-pill")) return;
         if (window.webkit?.messageHandlers?.nativeBridge) {
           window.webkit.messageHandlers.nativeBridge.postMessage({ action: "toggleZoom" });
         }
@@ -4509,15 +6022,6 @@
     };
 
     el.btnAutoTune.onclick = () => runEdit("auto_tune", {}, "Đang tối ưu ảnh…");
-    el.btnRemoveBg.onclick = () => {
-      const count = state.viewMode === "grid" ? state.checkedIds.size : currentDoc() ? 1 : 0;
-      if (count === 0) {
-        showToast("Hãy bấm chọn ít nhất 1 hình ảnh để xóa nền.");
-        return;
-      }
-      const label = count > 1 ? `Đang xóa nền (${count} ảnh)…` : "Đang xóa nền…";
-      runEdit("remove_bg", {}, label);
-    };
     document.querySelectorAll(".doc-mode-btn").forEach((btn) => {
       btn.onclick = () => runEdit("doc_mode", { mode: btn.dataset.docMode }, "Đang xử lý chế độ tài liệu…");
     });
@@ -4682,6 +6186,14 @@
         return;
       }
 
+      if (el.conflictModalBackdrop && !el.conflictModalBackdrop.classList.contains("hidden")) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeConflictModal(null);
+        }
+        return;
+      }
+
       if (!el.printToModalBackdrop.classList.contains("hidden")) {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -4730,6 +6242,9 @@
       } else if (e.key === "F2" && !inInput && currentDoc() && !state.quadCrop.active) {
         e.preventDefault();
         openRenameModal(currentDoc());
+      } else if (mod && keyLow === "a" && !inInput && isDropoverExpanded() && state.dropover.items.length) {
+        e.preventDefault();
+        selectAllDropoverItems();
       } else if (mod && keyLow === "a" && !inInput && state.mode === "edit" && state.viewMode === "grid" && state.documents.length) {
         e.preventDefault();
         selectAllGridChecks();
@@ -4829,18 +6344,40 @@
       } else if (e.key === "Escape" && state.mode === "edit" && state.viewMode === "single") {
         e.preventDefault();
         exitSingleView();
+      } else if (e.key === "Escape" && isDropoverExpanded() && state.dropover.selectedPaths.size > 0) {
+        e.preventDefault();
+        clearDropoverSelection();
       } else if (e.key === "Escape" && state.mode === "edit" && state.viewMode === "grid" && state.checkedIds.size > 0) {
         e.preventDefault();
         clearAllGridChecks();
       } else if (e.key === "Enter" && state.mode === "edit" && state.viewMode === "grid" && currentDoc()) {
         if (!inInput && tag !== "BUTTON") {
           e.preventDefault();
-          enterSingleView();
+          if (activeNavPane === "tree") {
+            activeNavPane = "grid";
+            const cur = currentDoc();
+            if (cur) {
+              const card = el.photoGrid.querySelector(`.photo-card[data-doc-id="${CSS.escape(cur.id)}"]`);
+              if (card) card.scrollIntoView({ block: "nearest", behavior: "smooth" });
+            }
+          } else {
+            enterSingleView();
+          }
         }
-      } else if (e.key === "ArrowLeft" && state.mode === "edit" && !state.quadCrop.active) {
-        if (!inInput) stepSelectedImage(-1, state.viewMode === "single");
-      } else if (e.key === "ArrowRight" && state.mode === "edit" && !state.quadCrop.active) {
-        if (!inInput) stepSelectedImage(1, state.viewMode === "single");
+      } else if (
+        (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown") &&
+        state.mode === "edit" &&
+        !state.quadCrop.active &&
+        !inInput
+      ) {
+        e.preventDefault();
+        if (state.viewMode === "single") {
+          stepSelectedImage(e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1, true);
+        } else if (activeNavPane === "tree") {
+          navigateFolderTreeByArrow(e.key);
+        } else {
+          navigateGridByArrow(e.key, e.shiftKey);
+        }
       }
     });
   }
@@ -4879,7 +6416,7 @@
   }
 
   function applyInspectorVisibility(visible) {
-    const show = !!visible;
+    const show = state.mode === "pdf" ? true : !!visible;
     el.rightInspector.classList.toggle("collapsed", !show);
     el.btnToggleInspector.classList.toggle("active", show);
     syncSingleEditButton();
@@ -4905,6 +6442,7 @@
     setupDragAndDrop();
     setupStagePanZoom();
     setupFolderSidebarResizer();
+    setupDropoverShelf();
     bindEvents();
     startLifecycleHeartbeat();
     try {
@@ -4924,6 +6462,10 @@
           if (localW >= 170 && localW <= 480) applyFolderSidebarWidth(localW);
         } catch {}
       }
+      try {
+        const savedTile = parseInt(localStorage.getItem("piccrop_grid_tile") || "", 10);
+        if (savedTile >= 105 && savedTile <= 360) setGridTileSize(savedTile);
+      } catch {}
       const showInspector = data.settings?.inspectorVisibleOnOpen !== false;
       applyInspectorVisibility(showInspector);
       syncStartupPrefsToNative(showInspector);

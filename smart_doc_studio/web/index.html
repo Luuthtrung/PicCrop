@@ -58,21 +58,24 @@
             </button>
           </div>
         </div>
-        <div class="fs-search-wrap">
-          <svg class="fs-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="11" cy="11" r="7"/>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
-          </svg>
-          <input id="fsSearchInput" type="text" class="fs-search-input" placeholder="Tìm thư mục, file…" autocomplete="off" spellcheck="false" />
-          <button type="button" id="btnClearFsSearch" class="fs-search-clear hidden" title="Xóa từ khóa tìm kiếm">✕</button>
+        <div class="sidebar-search-wrap" id="topbarSearchWrap">
+          <div class="sidebar-search-pill">
+            <svg class="topbar-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="7"/>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input id="fsSearchInput" type="text" class="topbar-search-input" placeholder="Tìm thư mục, file ảnh…" autocomplete="off" spellcheck="false" />
+            <button type="button" id="btnClearFsSearch" class="fs-search-clear hidden" title="Xóa từ khóa tìm kiếm (Esc)">✕</button>
+          </div>
+          <div id="fsSearchPopover" class="search-popover glass hidden"></div>
         </div>
-        <div id="folderTreeBody" class="folder-tree-scroll"></div>
+        <div id="folderTreeBody" class="folder-tree-scroll" tabindex="0"></div>
       </aside>
       <div id="folderSidebarResizer" class="folder-sidebar-resizer" title="Kéo để thay đổi độ rộng (nhấp đúp để đặt lại mặc định)"></div>
 
       <!-- Cột nội dung chính bên phải nền trắng sạch -->
       <div class="main-column">
-        <!-- Thanh trên cùng duy nhất cao 52px (ngang hàng đèn giao thông macOS) -->
+        <!-- Thanh trên cùng duy nhất cao 52px kiểu Apple Photos macOS 27 -->
         <header class="topbar" id="appTopbar">
           <!-- Thanh công cụ chế độ Lưới & Ghép ảnh -->
           <div class="topbar-grid-bar" id="topbarGridBar">
@@ -83,10 +86,19 @@
                   <line x1="9" y1="4" x2="9" y2="20"/>
                 </svg>
               </button>
+              <div class="topbar-folder-heading" id="topbarFolderHeading">
+                <div id="topbarFolderName" class="topbar-folder-name">PicCrop</div>
+                <div id="topbarFolderSub" class="topbar-folder-sub">0 ảnh</div>
+              </div>
             </div>
 
-            <!-- Cụm giữa: Chuyển chế độ Chỉnh sửa ảnh / Ghép ảnh -->
-            <div class="center-cluster">
+            <!-- Cụm giữa: Zoom lưới (-/+) + Chế độ (Chỉnh sửa ảnh / Ghép ảnh) -->
+            <div class="topbar-mid-group">
+              <div id="gridZoomPill" class="glass-capsule grid-zoom-pill" title="Thu phóng kích thước lưới ảnh (+ / - hoặc ⌘+Cuộn chuột)">
+                <button type="button" id="btnGridZoomOut" class="single-pill-icon" title="Thu nhỏ lưới (-)">−</button>
+                <button type="button" id="btnGridZoomIn" class="single-pill-icon" title="Phóng to lưới (+)">+</button>
+              </div>
+
               <div class="glass-capsule segmented-shell">
                 <div class="segmented" id="modeSegmented">
                   <div class="seg-thumb" id="segThumb"></div>
@@ -96,46 +108,55 @@
               </div>
             </div>
 
-            <!-- Cụm phải -->
-            <div class="glass-capsule topbar-right">
-              <button id="btnUndo" class="icon-btn" title="Hoàn tác (⌘Z / Ctrl+Z)" disabled>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="9 14 4 9 9 4"/>
-                  <path d="M20 20v-7a4 4 0 0 0-4-4H4"/>
-                </svg>
-              </button>
-              <button id="btnRedo" class="icon-btn" title="Làm lại (⌘⇧Z / Ctrl+Y)" disabled>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="15 14 20 9 15 4"/>
-                  <path d="M4 20v-7a4 4 0 0 1 4-4h12"/>
-                </svg>
-              </button>
-              <span class="capsule-sep"></span>
-              <button id="btnSave" class="pill-btn" title="Lưu ghi đè lên file gốc (⌘S / Ctrl+S)" disabled>
-                <span>Save</span>
-              </button>
-              <button id="btnSaveAs" class="pill-btn" title="Lưu thành file mới (⌘⇧S / Ctrl+Shift+S)" disabled>
-                <span>Save As</span>
-              </button>
-              <button id="btnShareTopbar" class="icon-btn" title="Chia sẻ ảnh đã chọn qua ứng dụng khác" disabled>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/>
-                  <polyline points="16 6 12 2 8 6"/>
-                  <line x1="12" y1="2" x2="12" y2="15"/>
-                </svg>
-              </button>
-              <span class="capsule-sep"></span>
-              <button id="btnTheme" class="icon-btn" title="Đổi giao diện Sáng / Tối">
-                <svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
-                </svg>
-              </button>
-              <button id="btnToggleInspector" class="icon-btn active" title="Ẩn/Hiện thanh công cụ bên phải (nhấp chuột phải để cài đặt khi mở ứng dụng)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="3" y="4" width="18" height="16" rx="3"/>
-                  <line x1="15" y1="4" x2="15" y2="20"/>
-                </svg>
-              </button>
+            <!-- Cụm phải: Công cụ + Tìm kiếm viên thuốc giống Apple Photos -->
+            <div class="topbar-right-group">
+              <div class="glass-capsule topbar-pill-compact">
+                <button id="btnUndo" class="single-pill-icon" title="Hoàn tác (⌘Z / Ctrl+Z)" disabled>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="9 14 4 9 9 4"/>
+                    <path d="M20 20v-7a4 4 0 0 0-4-4H4"/>
+                  </svg>
+                </button>
+                <button id="btnRedo" class="single-pill-icon" title="Làm lại (⌘⇧Z / Ctrl+Y)" disabled>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="15 14 20 9 15 4"/>
+                    <path d="M4 20v-7a4 4 0 0 1 4-4h12"/>
+                  </svg>
+                </button>
+                <span class="capsule-sep"></span>
+                <button id="btnSave" class="pill-btn sm-pill" title="Lưu ghi đè lên file gốc (⌘S / Ctrl+S)" disabled>
+                  <span>Save</span>
+                </button>
+                <button id="btnSaveAs" class="pill-btn sm-pill" title="Lưu thành file mới (⌘⇧S / Ctrl+Shift+S)" disabled>
+                  <span>Save As</span>
+                </button>
+              </div>
+
+              <div class="glass-capsule topbar-pill-compact">
+                <button type="button" id="btnSetDefaultFolder" class="single-pill-icon" title="Đặt thư mục hiện tại làm thư mục mặc định mỗi khi mở ứng dụng">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
+                  </svg>
+                </button>
+                <button id="btnShareTopbar" class="single-pill-icon" title="Chia sẻ ảnh đã chọn qua ứng dụng khác" disabled>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/>
+                    <polyline points="16 6 12 2 8 6"/>
+                    <line x1="12" y1="2" x2="12" y2="15"/>
+                  </svg>
+                </button>
+                <button id="btnTheme" class="single-pill-icon" title="Đổi giao diện Sáng / Tối">
+                  <svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+                  </svg>
+                </button>
+                <button id="btnToggleInspector" class="single-pill-icon active" title="Ẩn/Hiện thanh công cụ bên phải (nhấp chuột phải để cài đặt khi mở ứng dụng)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="4" width="18" height="16" rx="3"/>
+                    <line x1="15" y1="4" x2="15" y2="20"/>
+                  </svg>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -237,19 +258,55 @@
 
         <!-- Lưới xem toàn bộ ảnh kiểu Apple Photos -->
         <div id="gridWrap" class="grid-wrap hidden">
-          <div id="folderBar" class="folder-bar hidden">
-            <div class="folder-bar-right">
-              <button type="button" id="btnNewFolderBar" class="default-folder-btn new-folder-bar-btn" title="Tạo thư mục con mới trong thư mục này (⇧⌘N / Ctrl+Shift+N)">+ Thư mục</button>
-              <button type="button" id="btnSetDefaultFolder" class="default-folder-btn" title="Đặt thư mục này làm thư mục mặc định mỗi khi mở ứng dụng">☆ Đặt mặc định</button>
-              <span id="folderCountBadge" class="folder-count-badge">0 ảnh</span>
-            </div>
-          </div>
           <div id="folderEmptyNotice" class="folder-empty-notice hidden">
             <div class="folder-empty-title">Thư mục này chưa có file ảnh</div>
             <div class="folder-empty-sub">Chọn thư mục khác ở cây thư mục bên trái, hoặc kéo thả ảnh vào đây</div>
           </div>
           <div id="gridMarquee" class="grid-marquee hidden"></div>
           <div id="photoGrid" class="photo-grid"></div>
+        </div>
+
+        <!-- Vùng kệ Dropover nổi góc dưới phải: tự phóng to mượt khi rê chuột hoặc kéo file tới -->
+        <div id="dropoverShelf" class="dropover-shelf" aria-label="Kệ Dropover giữ tạm file và thư mục">
+          <div class="dropover-pill" id="dropoverPill" title="Rê chuột hoặc kéo ảnh / file / thư mục vào đây">
+            <svg class="dropover-pill-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3v12"/>
+              <polyline points="8 11 12 15 16 11"/>
+              <path d="M4 17v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1"/>
+            </svg>
+            <span class="dropover-pill-label">Dropover</span>
+            <span id="dropoverBadge" class="dropover-badge hidden">0</span>
+          </div>
+
+          <div class="dropover-panel glass" id="dropoverPanel">
+            <div class="dropover-panel-head">
+              <div class="dropover-head-left">
+                <span class="dropover-title">Dropover</span>
+                <span id="dropoverMeta" class="dropover-meta">Kệ giữ tạm</span>
+              </div>
+              <div class="dropover-head-actions">
+                <button type="button" id="btnDropoverSelectAll" class="dropover-head-btn hidden" title="Chọn tất cả file trên kệ (⌘A / Ctrl+A)">Chọn tất cả</button>
+                <button type="button" id="btnDropoverClear" class="dropover-head-btn danger hidden" title="Xóa hết khỏi kệ (không xóa file gốc)">Xóa hết</button>
+                <button type="button" id="btnDropoverPin" class="dropover-head-btn pin-btn" title="Ghim mở cố định">📌</button>
+              </div>
+            </div>
+
+            <div id="dropoverItems" class="dropover-items">
+              <div class="dropover-empty">Kéo ảnh hoặc thư mục vào đây để giữ tạm khi di chuyển qua thư mục khác</div>
+            </div>
+
+            <div id="dropoverActions" class="dropover-actions hidden">
+              <button type="button" id="btnDropoverCopyHere" class="dropover-act-btn primary" title="Copy các mục đã chọn (hoặc toàn bộ kệ) vào thư mục đang mở">Copy vào đây</button>
+              <button type="button" id="btnDropoverMoveHere" class="dropover-act-btn" title="Di chuyển các mục đã chọn (hoặc toàn bộ kệ) vào thư mục đang mở">Di chuyển vào đây</button>
+              <button type="button" id="btnDropoverShare" class="dropover-act-btn icon-only" title="Chia sẻ các file đã chọn (hoặc toàn bộ kệ)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/>
+                  <polyline points="16 6 12 2 8 6"/>
+                  <line x1="12" y1="2" x2="12" y2="15"/>
+                </svg>
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- Chế độ xem đơn kiểu Apple Photos / Xem trước trang PDF -->
@@ -379,16 +436,6 @@
                 <path d="m3 21 9-9"/><path d="M12.2 6.2 11 5"/>
               </svg>
               <span>Tối ưu ảnh tự động</span>
-            </button>
-
-            <button id="btnRemoveBg" class="primary-glass-btn remove-bg-btn" disabled title="Tách chủ thể và xóa nền thành trong suốt (100% offline)">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="3"/>
-                <path d="M3 9h18M3 15h18M9 3v18M15 3v18" opacity="0.32"/>
-                <circle cx="12" cy="10" r="2.6" fill="currentColor" stroke="none"/>
-                <path d="M7.5 18.5c.8-2.6 2.5-4 4.5-4s3.7 1.4 4.5 4" fill="currentColor" stroke="none"/>
-              </svg>
-              <span id="lblRemoveBg">Xóa nền</span>
             </button>
 
             <div class="sub-label">Chế độ tài liệu (Hiệu ứng bản quét)</div>
@@ -721,8 +768,8 @@
               </svg>
             </span>
             <span class="print-option-text">
-              <strong>Sao chép file để dán gửi ngay</strong>
-              <small>Dán trực tiếp (Ctrl+V) vào khung chat Zalo, Messenger, Telegram, Outlook…</small>
+              <strong>Copy file để Paste gửi ngay</strong>
+              <small>Paste trực tiếp (Ctrl+V) vào khung chat Zalo, Messenger, Telegram, Outlook…</small>
             </span>
             <span class="print-option-chevron" aria-hidden="true">›</span>
           </button>
@@ -739,10 +786,101 @@
             </span>
             <span class="print-option-chevron" aria-hidden="true">›</span>
           </button>
+
+          <button type="button" id="btnWinShareOpenWith" class="print-option-card">
+            <span class="print-option-icon print-icon-printer" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/>
+                <polyline points="16 6 12 2 8 6"/>
+                <line x1="12" y1="2" x2="12" y2="15"/>
+              </svg>
+            </span>
+            <span class="print-option-text">
+              <strong>Mở bằng ứng dụng khác…</strong>
+              <small>Chọn ứng dụng trên máy tính để mở hoặc chia sẻ trực tiếp ảnh</small>
+            </span>
+            <span class="print-option-chevron" aria-hidden="true">›</span>
+          </button>
         </div>
       </div>
       <div class="modal-footer">
         <button type="button" id="btnCancelWinShare" class="pill-btn">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hộp thoại xử lý trùng lặp khi Copy / Cut / Paste & Dropover -->
+  <div id="conflictModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-sheet glass print-to-modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <h2 id="conflictModalTitle">Phát hiện file trùng lặp</h2>
+          <p id="conflictModalSub" class="modal-sub">Mục này đã tồn tại trong thư mục đích. Bạn muốn xử lý thế nào?</p>
+        </div>
+        <button id="btnCloseConflict" class="mini-icon-btn" title="Hủy">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="print-options">
+          <button type="button" id="btnConflictKeepBoth" class="print-option-card">
+            <span class="print-option-icon print-icon-printer" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="9" y="9" width="13" height="13" rx="2"/>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+              </svg>
+            </span>
+            <span class="print-option-text">
+              <strong>Tạo bản copy</strong>
+              <small>Giữ cả hai bằng cách tự thêm hậu tố _copy vào tên mới</small>
+            </span>
+            <span class="print-option-chevron" aria-hidden="true">›</span>
+          </button>
+
+          <button type="button" id="btnConflictMerge" class="print-option-card hidden">
+            <span class="print-option-icon print-icon-merge" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                <line x1="12" y1="11" x2="12" y2="17"/>
+                <line x1="9" y1="14" x2="15" y2="14"/>
+              </svg>
+            </span>
+            <span class="print-option-text">
+              <strong>Trộn nội dung 2 thư mục thành 1</strong>
+              <small>Gộp toàn bộ ảnh & thư mục con vào chung 1 thư mục (tự giữ cả 2 nếu trùng file bên trong)</small>
+            </span>
+            <span class="print-option-chevron" aria-hidden="true">›</span>
+          </button>
+
+          <button type="button" id="btnConflictOverwrite" class="print-option-card">
+            <span class="print-option-icon print-icon-pdf" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="23 4 23 10 17 10"/>
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+              </svg>
+            </span>
+            <span class="print-option-text">
+              <strong>Ghi đè</strong>
+              <small id="conflictOverwriteSub">Thay thế file/thư mục cũ tại thư mục đích bằng mục mới</small>
+            </span>
+            <span class="print-option-chevron" aria-hidden="true">›</span>
+          </button>
+
+          <button type="button" id="btnConflictSkip" class="print-option-card hidden">
+            <span class="print-option-icon print-icon-skip" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="5 4 15 12 5 20 5 4"/>
+                <line x1="19" y1="5" x2="19" y2="19"/>
+              </svg>
+            </span>
+            <span class="print-option-text">
+              <strong>Bỏ qua mục trùng</strong>
+              <small>Giữ nguyên mục đã tồn tại, chỉ thực hiện cho các mục không trùng</small>
+            </span>
+            <span class="print-option-chevron" aria-hidden="true">›</span>
+          </button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btnCancelConflict" class="pill-btn">Hủy</button>
       </div>
     </div>
   </div>

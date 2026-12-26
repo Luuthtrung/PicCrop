@@ -269,7 +269,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     try:
         import webview  # type: ignore
         from .processor import SUPPORTED_IMAGE_EXTENSIONS, save_image
-        from .server import native_choose_folder_dialog
+        from .server import native_choose_folder_dialog, set_pywebview_window
 
         win = webview.create_window(
             __app_name__,
@@ -278,6 +278,7 @@ def main(argv: Optional[list[str]] = None) -> None:
             height=860,
             min_size=(980, 640),
         )
+        set_pywebview_window(win)
 
         quit_confirmed = {"done": False}
 
@@ -358,9 +359,12 @@ def main(argv: Optional[list[str]] = None) -> None:
 
         win.events.closing += _on_pywebview_closing
         state.on_request_quit = _request_quit_pywebview
-        webview.start()
-        server.shutdown()
-        server.server_close()
+        try:
+            webview.start()
+        finally:
+            set_pywebview_window(None)
+            server.shutdown()
+            server.server_close()
         return
     except ImportError:
         pass

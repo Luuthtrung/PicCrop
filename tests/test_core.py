@@ -49,7 +49,6 @@ from smart_doc_studio.processor import (
     flip_horizontal,
     flip_vertical,
     load_image,
-    remove_background,
     rotate_180,
     rotate_90_ccw,
     rotate_90_cw,
@@ -302,17 +301,6 @@ class TestImageProcessor(unittest.TestCase):
         bw = apply_document_mode(doc, mode="bw")
         self.assertTrue(set(np.unique(np.array(bw)).tolist()).issubset({0, 255}))
 
-        # Kiểm tra xóa nền offline (Remove Background) -> nền xanh đồng nhất thành trong suốt, chủ thể đỏ giữ nguyên
-        bg_scene = Image.new("RGB", (240, 240), (30, 180, 60))
-        d_bg = ImageDraw.Draw(bg_scene)
-        d_bg.ellipse([65, 65, 175, 175], fill=(210, 40, 45))
-        cutout = remove_background(bg_scene)
-        self.assertEqual(cutout.mode, "RGBA")
-        self.assertEqual(cutout.size, bg_scene.size)
-        alpha = np.array(cutout)[:, :, 3]
-        self.assertLess(int(alpha[8, 8]), 20)        # góc nền phải trong suốt
-        self.assertGreater(int(alpha[120, 120]), 235) # tâm chủ thể phải đặc 100%
-
         with tempfile.TemporaryDirectory() as tmpdir:
             for ext in (".png", ".jpg", ".jfif", ".webp", ".bmp", ".tiff", ".gif", ".jp2", ".tga", ".ppm"):
                 path = os.path.join(tmpdir, f"sample{ext}")
@@ -448,12 +436,27 @@ class TestOfflineDesktopServerAPI(unittest.TestCase):
         res_off_doc = self._post_json("/api/edit", {"op": "doc_mode", "mode": "magic_color"})
         self.assertIsNone(res_off_doc["documents"][0]["activeDocMode"])
 
-        # Kiểm tra xóa nền qua API (/api/edit op=remove_bg) trả về ảnh PNG trong suốt và hỗ trợ Undo
-        res_rbg = self._post_json("/api/edit", {"op": "remove_bg"})
-        self.assertEqual(len(res_rbg["documents"]), 1)
-        rbg_bytes = self._get(f"/api/image/{doc['id']}/current?max=400")
-        self.assertTrue(rbg_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
-        self._post_json("/api/edit", {"op": "undo"})
+        # Khôi phục ảnh gốc -> bỏ đánh dấu đã chỉnh sửa (dirty = False); Undo lại -> dirty = True; Redo -> dirty = False
+        res_reset = self._post_json("/api/edit", {"op": "reset"})
+        self.assertFalse(res_reset["documents"][0]["dirty"])
+        res_undo_reset = self._post_json("/api/edit", {"op": "undo"})
+        self.assertTrue(res_undo_reset["documents"][0]["dirty"])
+        res_redo_reset = self._post_json("/api/edit", {"op": "redo"})
+        self.assertFalse(res_redo_reset["documents"][0]["dirty"])
+
+        # Kiểm tra bật rồi tắt Tối ưu ảnh tự động trên ảnh gốc -> tự nhận diện về lại đúng ảnh gốc (dirty = False)
+        res_t1 = self._post_json("/api/edit", {"op": "auto_tune"})
+        self.assertTrue(res_t1["documents"][0]["dirty"])
+        res_t2 = self._post_json("/api/edit", {"op": "auto_tune"})
+        self.assertFalse(res_t2["documents"][0]["dirty"])
+        # Lật ngang 2 lần -> quay lại đúng ảnh gốc (dirty = False)
+        self.assertTrue(self._post_json("/api/edit", {"op": "flip_h"})["documents"][0]["dirty"])
+        self.assertFalse(self._post_json("/api/edit", {"op": "flip_h"})["documents"][0]["dirty"])
+        # Undo lại lần lật 2 -> dirty = True; Redo -> dirty = False
+        self.assertTrue(self._post_json("/api/edit", {"op": "undo"})["documents"][0]["dirty"])
+        self.assertFalse(self._post_json("/api/edit", {"op": "redo"})["documents"][0]["dirty"])
+        # Khôi phục lại bước trước khi reset để chuỗi kiểm thử tiếp theo giữ nguyên trạng thái
+        self._post_json("/api/edit", {"op": "rotate_cw"})
 
         # Kiểm tra bật/chuyển/tắt chế độ tài liệu (bấm 1 lần chọn, bấm lại lần nữa hủy về ảnh trước đó)
         pre_doc_bytes = self._get(f"/api/image/{doc['id']}/current?max=400")
@@ -638,6 +641,8 @@ class TestOfflineDesktopServerAPI(unittest.TestCase):
                 self.assertEqual(st_def["settings"]["defaultFolder"], os.path.abspath(browse_sub))
                 self.assertFalse(st_def["settings"]["inspectorVisibleOnOpen"])
                 self.assertEqual(st_def["settings"]["folderSidebarWidth"], 310)
+                # Đặt thư mục mặc định phải tự động đánh dấu Yêu thích & trả về trong danh sách favorites
+                self.assertTrue(any(f["path"] == os.path.abspath(browse_sub) for f in st_def.get("favorites", [])))
                 # Thêm & gỡ thư mục vào mục Yêu thích (lưu bền vững trong settings.json)
                 fav_add = self._post_json("/api/fs/favorites/add", {"path": browse_sub, "name": "Album Riêng"})
                 self.assertTrue(fav_add["ok"])
@@ -654,6 +659,27 @@ class TestOfflineDesktopServerAPI(unittest.TestCase):
                 self.assertEqual(saved_json["folderSidebarWidth"], 310)
                 fav_rem = self._post_json("/api/fs/favorites/remove", {"path": browse_sub})
                 self.assertFalse(any(f["path"] == os.path.abspath(browse_sub) for f in fav_rem["favorites"]))
+
+                # Kiểm tra tô màu thư mục & lưu bền vững trong settings.json
+                from smart_doc_studio.server import _norm_folder_key
+                sub_key = _norm_folder_key(browse_sub)
+                col_set = self._post_json("/api/fs/folder-color", {"path": browse_sub, "color": "orange"})
+                self.assertTrue(col_set["ok"])
+                roots_col = json.loads(self._get("/api/fs/roots").decode("utf-8"))
+                self.assertEqual(roots_col["folderColors"].get(sub_key), "orange")
+
+                # Kiểm tra kéo thả sắp xếp thứ tự mục Yêu thích (/api/fs/favorites/reorder)
+                cur_favs = roots_col["favorites"]
+                if len(cur_favs) >= 2:
+                    rev_paths = [f["path"] for f in reversed(cur_favs)]
+                    reord = self._post_json("/api/fs/favorites/reorder", {"paths": rev_paths})
+                    self.assertTrue(reord["ok"])
+                    self.assertEqual(reord["favorites"][0]["path"], rev_paths[0])
+
+                col_clr = self._post_json("/api/fs/folder-color", {"path": browse_sub, "color": ""})
+                self.assertTrue(col_clr["ok"])
+                self.assertNotIn(sub_key, col_clr["folderColors"])
+
                 # Khôi phục lại mặc định
                 st_clr = self._post_json(
                     "/api/settings",
@@ -674,13 +700,40 @@ class TestOfflineDesktopServerAPI(unittest.TestCase):
             new_sub = mk_res["path"]
             self.assertTrue(os.path.isdir(new_sub))
 
-            # Tìm kiếm không dấu tiếng Việt tìm được cả thư mục lẫn file ảnh
-            sr_folder = json.loads(
-                self._get(
-                    f"/api/fs/search?q={urllib.request.quote('hoa don')}&root={urllib.request.quote(browse_root)}"
-                ).decode("utf-8")
-            )
-            self.assertTrue(any(f["path"] == new_sub for f in sr_folder["folders"]))
+            # Tìm kiếm tiếng Việt: không dấu, có dấu NFC, có dấu NFD (macOS), kiểu đặt dấu mới/cũ, viết liền & đa từ
+            import unicodedata as _ud
+            for q_text in (
+                "hoa don",
+                "Ảnh Hóa Đơn",
+                _ud.normalize("NFD", "Ảnh Hóa Đơn"),
+                "hoá đơn",
+                "hoadon",
+                "anh don",
+            ):
+                sr_folder = json.loads(
+                    self._get(
+                        f"/api/fs/search?q={urllib.request.quote(q_text)}&root={urllib.request.quote(browse_root)}"
+                    ).decode("utf-8")
+                )
+                self.assertTrue(
+                    any(f["path"] == new_sub for f in sr_folder["folders"]),
+                    f"Search query {q_text!r} did not find {new_sub}",
+                )
+
+            # Kiểm tra tìm tên file tiếng Việt có dấu / không dấu
+            vn_file = os.path.join(new_sub, _ud.normalize("NFD", "Giấy_Biên_Nhận_2026.png"))
+            Image.new("RGB", (64, 64), (200, 120, 80)).save(vn_file)
+            for fq_text in ("bien nhan", "Biên Nhận", "giay 2026", "biennhan"):
+                sr_vn = json.loads(
+                    self._get(
+                        f"/api/fs/search?q={urllib.request.quote(fq_text)}&root={urllib.request.quote(browse_root)}"
+                    ).decode("utf-8")
+                )
+                self.assertTrue(
+                    any("2026.png" in f["name"] for f in sr_vn["files"]),
+                    f"File search query {fq_text!r} did not find Vietnamese file",
+                )
+
             sr_file = json.loads(
                 self._get(
                     f"/api/fs/search?q=f2&root={urllib.request.quote(browse_root)}"
@@ -716,16 +769,125 @@ class TestOfflineDesktopServerAPI(unittest.TestCase):
             self.assertFalse(os.path.exists(src_f2))
             self.assertTrue(os.path.isfile(os.path.join(new_sub, "f2.jpg")))
 
-            # Kiểm tra chuẩn bị file Chia sẻ (/api/prepare-share-files) + trường modifiedAt
+            # Kiểm tra đổi tên thư mục (/api/fs/rename-folder), copy thư mục và di chuyển thư mục (/api/fs/paste)
+            ren_dir_res = self._post_json(
+                "/api/fs/rename-folder",
+                {"path": new_sub, "newName": "Hóa Đơn Đã Lưu"},
+            )
+            self.assertTrue(ren_dir_res["ok"])
+            renamed_sub = ren_dir_res["newPath"]
+            self.assertTrue(os.path.isdir(renamed_sub))
+            self.assertFalse(os.path.exists(new_sub))
+
+            # Copy thư mục "Hóa Đơn Đã Lưu" vào bên trong browse_sub
+            cp_dir_res = self._post_json(
+                "/api/fs/paste",
+                {"mode": "copy", "sourcePaths": [renamed_sub], "destDir": browse_sub},
+            )
+            self.assertEqual(cp_dir_res["pastedFolders"], 1)
+            copied_dir = cp_dir_res["pastedPaths"][0]
+            self.assertTrue(os.path.isdir(copied_dir))
+            self.assertTrue(os.path.isfile(os.path.join(copied_dir, "f2.jpg")))
+
+            # Chặn dán thư mục vào chính nó / thư mục con của nó
+            bad_self = self._post_json(
+                "/api/fs/paste",
+                {"mode": "copy", "sourcePaths": [browse_sub], "destDir": copied_dir},
+            )
+            self.assertEqual(bad_self["pastedCount"], 0)
+            self.assertGreater(len(bad_self["errors"]), 0)
+
+            # Di chuyển (cut) thư mục copied_dir ra lại browse_root (trùng tên -> tự tạo hậu tố _copy)
+            mv_dir_res = self._post_json(
+                "/api/fs/paste",
+                {"mode": "cut", "sourcePaths": [copied_dir], "destDir": browse_root},
+            )
+            self.assertEqual(mv_dir_res["pastedFolders"], 1)
+            self.assertFalse(os.path.exists(copied_dir))
+            self.assertTrue(os.path.isdir(mv_dir_res["pastedPaths"][0]))
+
+            # Kiểm tra cơ chế hỏi trùng lặp (conflictPolicy='ask'), ghi đè ('overwrite') và trộn 2 thư mục ('merge')
+            ask_file = self._post_json(
+                "/api/fs/paste",
+                {"mode": "copy", "sourcePaths": [src_f1], "destDir": renamed_sub, "conflictPolicy": "ask"},
+            )
+            self.assertTrue(ask_file.get("needsConflictResolution"))
+            self.assertTrue(ask_file.get("hasFileConflict"))
+            self.assertEqual(ask_file["conflicts"][0]["name"], "f1.png")
+
+            ow_file = self._post_json(
+                "/api/fs/paste",
+                {"mode": "copy", "sourcePaths": [src_f1], "destDir": renamed_sub, "conflictPolicy": "overwrite"},
+            )
+            self.assertEqual(ow_file["pastedFiles"], 1)
+            self.assertEqual(ow_file["pastedPaths"][0], os.path.abspath(os.path.join(renamed_sub, "f1.png")))
+
+            # Tạo 2 thư mục trùng tên 'AlbumMerge' ở 2 nơi khác nhau chứa file khác nhau -> kiểm tra ask + merge
+            m_src_parent = os.path.join(browse_root, "src_holder")
+            m_dst_parent = os.path.join(browse_root, "dst_holder")
+            m_src = os.path.join(m_src_parent, "AlbumMerge")
+            m_dst = os.path.join(m_dst_parent, "AlbumMerge")
+            os.makedirs(m_src, exist_ok=True)
+            os.makedirs(m_dst, exist_ok=True)
+            Image.new("RGB", (32, 32), (255, 0, 0)).save(os.path.join(m_src, "only_src.png"))
+            Image.new("RGB", (32, 32), (0, 255, 0)).save(os.path.join(m_src, "shared.png"))
+            Image.new("RGB", (32, 32), (0, 0, 255)).save(os.path.join(m_dst, "only_dst.png"))
+            Image.new("RGB", (32, 32), (100, 100, 100)).save(os.path.join(m_dst, "shared.png"))
+
+            ask_dir = self._post_json(
+                "/api/fs/paste",
+                {"mode": "cut", "sourcePaths": [m_src], "destDir": m_dst_parent, "conflictPolicy": "ask"},
+            )
+            self.assertTrue(ask_dir.get("needsConflictResolution"))
+            self.assertTrue(ask_dir.get("hasFolderConflict"))
+
+            merged = self._post_json(
+                "/api/fs/paste",
+                {"mode": "cut", "sourcePaths": [m_src], "destDir": m_dst_parent, "conflictPolicy": "merge"},
+            )
+            self.assertEqual(merged["mergedFolders"], 1)
+            self.assertFalse(os.path.exists(m_src))
+            self.assertTrue(os.path.isfile(os.path.join(m_dst, "only_src.png")))
+            self.assertTrue(os.path.isfile(os.path.join(m_dst, "only_dst.png")))
+            self.assertTrue(os.path.isfile(os.path.join(m_dst, "shared.png")))
+            self.assertTrue(os.path.isfile(os.path.join(m_dst, "shared_copy.png")))
+
+            # Cập nhật biến new_sub trỏ sang thư mục đã đổi tên để các bước test tiếp theo dùng
+            new_sub = renamed_sub
+
+            # Kiểm tra chuẩn bị file Chia sẻ (/api/prepare-share-files) + trường modifiedAt + Windows CF_HDROP blob + Dropover
             br_share = self._post_json("/api/fs/browse", {"path": new_sub})
             self.assertGreater(len(br_share["documents"]), 0)
             self.assertIsNotNone(br_share["documents"][0]["modifiedAt"])
+
+            # Kiểm tra Dropover (/api/fs/inspect-paths & /api/fs/thumb)
+            insp = self._post_json(
+                "/api/fs/inspect-paths",
+                {"paths": [new_sub, os.path.join(new_sub, "f2.jpg")]},
+            )
+            self.assertEqual(len(insp["items"]), 2)
+            thumb_raw = self._get(f"/api/fs/thumb?path={urllib.request.quote(os.path.join(new_sub, 'f2.jpg'))}")
+            self.assertGreater(len(thumb_raw), 100)
+
             share_res = self._post_json(
                 "/api/prepare-share-files",
                 {"targetIds": [br_share["documents"][0]["id"]]},
             )
             self.assertEqual(share_res["count"], 1)
             self.assertTrue(os.path.isfile(share_res["paths"][0]))
+
+            from smart_doc_studio.server import _build_win32_dropfiles_blob, _validate_entry_name
+            import struct as _struct
+            self.assertIsNotNone(_validate_entry_name("bad:name", "file"))
+            self.assertIsNotNone(_validate_entry_name("bad*name", "thư mục"))
+            self.assertIsNone(_validate_entry_name("Ảnh hợp lệ 2026.jpg", "file"))
+            blob = _build_win32_dropfiles_blob(share_res["paths"])
+            p_files, px, py, f_nc, f_wide = _struct.unpack("<IiiII", blob[:20])
+            self.assertEqual(p_files, 20)
+            self.assertEqual(f_wide, 1)
+            decoded_list = blob[20:].decode("utf-16le")
+            self.assertTrue(decoded_list.endswith("\0\0"))
+            self.assertIn("Hóa Đơn Đã Lưu", decoded_list)
 
 
 class TestVisionAICrop(unittest.TestCase):
