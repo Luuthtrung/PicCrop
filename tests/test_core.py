@@ -717,6 +717,10 @@ class TestOfflineDesktopServerAPI(unittest.TestCase):
             self.assertIn("favorites", roots_res)
             self.assertIn("cloudDrives", roots_res)
             self.assertIn("networkDrives", roots_res)
+            self.assertIn("trash", roots_res)
+            perms_res = json.loads(self._get("/api/fs/permissions").decode("utf-8"))
+            self.assertIn("items", perms_res)
+            self.assertIn("deniedCount", perms_res)
             ch_res = json.loads(
                 self._get(f"/api/fs/children?path={urllib.request.quote(browse_root)}").decode("utf-8")
             )
@@ -797,11 +801,15 @@ class TestOfflineDesktopServerAPI(unittest.TestCase):
                 self.assertTrue(st_clr["settings"]["inspectorVisibleOnOpen"])
                 self.assertEqual(st_clr["settings"]["folderSidebarWidth"], 232)
 
-            # Kiểm tra tạo thư mục mới (/api/fs/mkdir), tìm kiếm (/api/fs/search) và Copy/Cut/Paste (/api/fs/paste)
-            mk_res = self._post_json("/api/fs/mkdir", {"parentPath": browse_root, "name": "Ảnh Hóa Đơn"})
-            self.assertTrue(mk_res["ok"])
-            new_sub = mk_res["path"]
-            self.assertTrue(os.path.isdir(new_sub))
+            # Xác nhận các API tạo / đổi tên / xóa thư mục đã bị loại bỏ (thư mục chỉ được duyệt)
+            for removed_ep in ("/api/fs/mkdir", "/api/fs/rename-folder", "/api/fs/delete-folder"):
+                try:
+                    self._post_json(removed_ep, {"path": browse_sub, "parentPath": browse_root, "name": "Test", "newName": "Test2"})
+                    self.fail(f"Expected HTTP 404 for removed endpoint {removed_ep}")
+                except urllib.error.HTTPError as he:
+                    self.assertEqual(he.code, 404)
+            new_sub = os.path.abspath(os.path.join(browse_root, "Ảnh Hóa Đơn"))
+            os.makedirs(new_sub, exist_ok=True)
 
             # Tìm kiếm tiếng Việt: không dấu, có dấu NFC, có dấu NFD (macOS), kiểu đặt dấu mới/cũ, viết liền & đa từ
             import unicodedata as _ud
@@ -872,15 +880,9 @@ class TestOfflineDesktopServerAPI(unittest.TestCase):
             self.assertFalse(os.path.exists(src_f2))
             self.assertTrue(os.path.isfile(os.path.join(new_sub, "f2.jpg")))
 
-            # Kiểm tra đổi tên thư mục (/api/fs/rename-folder), copy thư mục và di chuyển thư mục (/api/fs/paste)
-            ren_dir_res = self._post_json(
-                "/api/fs/rename-folder",
-                {"path": new_sub, "newName": "Hóa Đơn Đã Lưu"},
-            )
-            self.assertTrue(ren_dir_res["ok"])
-            renamed_sub = ren_dir_res["newPath"]
+            renamed_sub = os.path.abspath(os.path.join(browse_root, "Hóa Đơn Đã Lưu"))
+            os.rename(new_sub, renamed_sub)
             self.assertTrue(os.path.isdir(renamed_sub))
-            self.assertFalse(os.path.exists(new_sub))
 
             # Copy thư mục "Hóa Đơn Đã Lưu" vào bên trong browse_sub
             cp_dir_res = self._post_json(

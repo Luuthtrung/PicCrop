@@ -5,7 +5,7 @@
 (() => {
   const state = {
     platform: "",
-    version: "1.0.0",
+    version: "1.0",
     author: "Lưu Thành Trung",
     email: "trunglt@co-opbank.vn",
     currentFolder: null,
@@ -85,7 +85,6 @@
     folderSidebar: $("folderSidebar"),
     folderSidebarResizer: $("folderSidebarResizer"),
     folderTreeBody: $("folderTreeBody"),
-    btnNewFolderSidebar: $("btnNewFolderSidebar"),
     btnRefreshFolder: $("btnRefreshFolder"),
     topbarFolderName: $("topbarFolderName"),
     topbarFolderSub: $("topbarFolderSub"),
@@ -113,13 +112,21 @@
     btnClearFsSearch: $("btnClearFsSearch"),
     fsSearchPopover: $("fsSearchPopover"),
     btnSetDefaultFolder: $("btnSetDefaultFolder"),
+    btnPermissions: $("btnPermissions"),
+    permissionsModalBackdrop: $("permissionsModalBackdrop"),
+    btnClosePermissions: $("btnClosePermissions"),
+    btnDonePermissions: $("btnDonePermissions"),
+    btnPermRefresh: $("btnPermRefresh"),
+    btnPermOpenFilesSettings: $("btnPermOpenFilesSettings"),
+    btnPermOpenFullDisk: $("btnPermOpenFullDisk"),
+    btnPermGrantPick: $("btnPermGrantPick"),
+    permGuideBox: $("permGuideBox"),
+    permissionsList: $("permissionsList"),
     folderEmptyNotice: $("folderEmptyNotice"),
     btnTheme: $("btnTheme"),
     btnEmptyOpen: $("btnEmptyOpen"),
     btnUndo: $("btnUndo"),
     btnRedo: $("btnRedo"),
-    btnSave: $("btnSave"),
-    btnSaveAs: $("btnSaveAs"),
     btnShareTopbar: $("btnShareTopbar"),
     modeSegmented: $("modeSegmented"),
     emptyState: $("emptyState"),
@@ -1027,15 +1034,6 @@
 
     const gridSelCount = state.checkedIds.size;
     const hasEditTarget = state.viewMode === "single" ? hasDoc : gridSelCount > 0;
-    el.btnSave.disabled = !hasEditTarget;
-    el.btnSaveAs.disabled = !hasEditTarget;
-    const saveMultiTitle = state.viewMode === "grid" && gridSelCount > 1;
-    el.btnSave.title = saveMultiTitle
-      ? `Lưu ghi đè ${gridSelCount} ảnh đã chọn (⌘S / Ctrl+S)`
-      : "Lưu ghi đè lên file gốc (⌘S / Ctrl+S)";
-    el.btnSaveAs.title = saveMultiTitle
-      ? `Lưu ${gridSelCount} ảnh đã chọn vào thư mục mới (⌘⇧S / Ctrl+Shift+S)`
-      : "Lưu thành file mới (⌘⇧S / Ctrl+Shift+S)";
     const editBtns = [
       el.btnAutoCropSmart,
       el.btnRotCW,
@@ -3211,7 +3209,7 @@
 
   function openAboutModal() {
     el.aboutTitle.textContent = "PicCrop";
-    el.aboutVersion.textContent = `Phiên bản ${state.version || "1.0.0"}`;
+    el.aboutVersion.textContent = `Phiên bản ${state.version || "1.0"}`;
     el.aboutAuthor.textContent = state.author || "Lưu Thành Trung";
     el.aboutEmail.textContent = state.email || "trunglt@co-opbank.vn";
     el.aboutModalBackdrop.classList.remove("hidden");
@@ -3239,12 +3237,6 @@
       return [
         { label: "Mở ảnh…", shortcut: "Ctrl+O", action: () => openFilesDialog(true) },
         { label: "Thêm ảnh vào danh sách…", shortcut: "Ctrl+Shift+O", action: () => openFilesDialog(false) },
-        {
-          label: "Thư mục mới…",
-          shortcut: "Ctrl+Shift+N",
-          disabled: !isLocalFolderActive(),
-          action: () => openNewFolderModal(),
-        },
         { sep: true },
         { label: "Save", shortcut: "Ctrl+S", disabled: !canSave, action: () => handleSaveOverwrite() },
         { label: "Save As…", shortcut: "Ctrl+Shift+S", disabled: !canSave, action: () => handleSaveAs() },
@@ -3282,6 +3274,11 @@
             const data = await api("/api/set-default-viewer", {}, "Đang mở cài đặt ứng dụng mặc định…");
             applyServerState(data, true);
           },
+        },
+        {
+          label: "Quyền truy cập thư mục & ổ đĩa…",
+          shortcut: "Ctrl+,",
+          action: () => openPermissionsModal(),
         },
         {
           label: "Thoát PicCrop",
@@ -3699,12 +3696,9 @@
   window.__pickDefaultStartupFolder = pickDefaultStartupFolder;
 
   // ------------------------------------------------------------------
-  // Tạo thư mục mới, Copy / Cut / Paste ảnh & Tìm kiếm thư mục / file
+  // Kết nối ổ đĩa mạng, Copy / Cut / Paste ảnh & Tìm kiếm thư mục / file
   // ------------------------------------------------------------------
 
-  let newFolderTargetParent = null;
-  let renameFolderTargetPath = null;
-  let folderPromptMode = "mkdir"; // "mkdir" | "network" | "rename-folder"
   let activeNavPane = "grid"; // "grid" | "tree"
   let searchPopoverActiveIdx = -1;
   let browseSeq = 0;
@@ -4480,33 +4474,8 @@
     return canPasteIntoFolder(state.currentFolder);
   }
 
-  function openNewFolderModal(parentPath = null) {
-    const parent = parentPath || (isLocalFolderActive() ? state.currentFolder : ftState.home || "");
-    if (!parent) {
-      showToast("Hãy chọn một thư mục trên máy tính trước khi tạo thư mục mới.");
-      return;
-    }
-    hideContextMenu();
-    folderPromptMode = "mkdir";
-    newFolderTargetParent = parent;
-    const shortParent = parent.split(/[\\/]/).filter(Boolean).pop() || parent;
-    const h2 = el.newFolderModalBackdrop.querySelector("h2");
-    if (h2) h2.textContent = "Tạo thư mục mới";
-    if (el.newFolderSub) {
-      el.newFolderSub.textContent = `Tạo thư mục con bên trong "${shortParent}"`;
-    }
-    el.inpNewFolder.placeholder = "Nhập tên thư mục mới…";
-    el.inpNewFolder.value = "";
-    el.btnConfirmNewFolder.textContent = "Tạo thư mục";
-    el.newFolderModalBackdrop.classList.remove("hidden");
-    requestAnimationFrame(() => el.inpNewFolder.focus());
-  }
-
   function openConnectNetworkModal() {
     hideContextMenu();
-    folderPromptMode = "network";
-    newFolderTargetParent = null;
-    renameFolderTargetPath = null;
     const h2 = el.newFolderModalBackdrop.querySelector("h2");
     if (h2) h2.textContent = "Kết nối ổ đĩa mạng";
     const isWin = state.platform === "win32";
@@ -4522,33 +4491,8 @@
     requestAnimationFrame(() => el.inpNewFolder.focus());
   }
 
-  function openRenameFolderModal(folderPath, currentName = "") {
-    if (!folderPath) return;
-    hideContextMenu();
-    folderPromptMode = "rename-folder";
-    newFolderTargetParent = null;
-    renameFolderTargetPath = folderPath;
-    const curName = currentName || folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath;
-    const h2 = el.newFolderModalBackdrop.querySelector("h2");
-    if (h2) h2.textContent = "Đổi tên thư mục";
-    if (el.newFolderSub) {
-      el.newFolderSub.textContent = `Nhập tên mới cho thư mục "${curName}"`;
-    }
-    el.inpNewFolder.placeholder = "Nhập tên thư mục mới…";
-    el.inpNewFolder.value = curName;
-    el.btnConfirmNewFolder.textContent = "Đổi tên";
-    el.newFolderModalBackdrop.classList.remove("hidden");
-    requestAnimationFrame(() => {
-      el.inpNewFolder.focus();
-      el.inpNewFolder.select();
-    });
-  }
-
   function closeNewFolderModal() {
     el.newFolderModalBackdrop.classList.add("hidden");
-    newFolderTargetParent = null;
-    renameFolderTargetPath = null;
-    folderPromptMode = "mkdir";
   }
 
   async function confirmCreateNewFolder() {
@@ -4557,92 +4501,26 @@
       el.inpNewFolder.focus();
       return;
     }
-    if (folderPromptMode === "rename-folder") {
-      const targetPath = renameFolderTargetPath;
-      if (!targetPath) return;
-      try {
-        const res = await api(
-          "/api/fs/rename-folder",
-          { path: targetPath, newName: val },
-          "Đang đổi tên thư mục…"
-        );
-        closeNewFolderModal();
-        if (res.favorites) ftState.favorites = res.favorites;
-        if (res.folderColors) {
-          const nextMap = {};
-          Object.entries(res.folderColors).forEach(([k, v]) => {
-            nextMap[normFolderPathKey(k)] = v;
-          });
-          ftState.folderColors = nextMap;
-        }
-        if (res.oldPath && res.newPath) {
-          state.dropover.items.forEach((it) => {
-            if (normFolderPathKey(it.path) === normFolderPathKey(res.oldPath)) {
-              it.path = res.newPath;
-              it.name = res.name || it.name;
-            }
-          });
-        }
-        ftState.childrenCache.clear();
-        if (res.oldPath && res.newPath && ftState.expanded.has(res.oldPath)) {
-          ftState.expanded.delete(res.oldPath);
-          ftState.expanded.add(res.newPath);
+    try {
+      const res = await api("/api/fs/connect-network", { address: val }, "Đang kết nối ổ đĩa mạng…");
+      closeNewFolderModal();
+      if (res.opened) {
+        state.mode = "edit";
+        state.viewMode = "grid";
+        state.checkedIds.clear();
+        if (res.documents && res.documents.length) {
+          state.checkedIds.add(res.documents[0].id);
+          state.lastCheckedIdx = 0;
         }
         applyServerState(res, true);
-        if (res.newPath) {
-          await revealFolderInTree(res.newPath);
-        } else {
-          renderFolderTree();
-        }
-      } catch (err) {
-        showToast(err.message || "Không thể đổi tên thư mục.");
+        await initFolderTree(false);
+      } else {
+        showToast(res.message || "Đã gửi yêu cầu kết nối ổ đĩa mạng.");
       }
-      return;
-    }
-
-    if (folderPromptMode === "network") {
-      try {
-        const res = await api("/api/fs/connect-network", { address: val }, "Đang kết nối ổ đĩa mạng…");
-        closeNewFolderModal();
-        if (res.opened) {
-          state.mode = "edit";
-          state.viewMode = "grid";
-          state.checkedIds.clear();
-          if (res.documents && res.documents.length) {
-            state.checkedIds.add(res.documents[0].id);
-            state.lastCheckedIdx = 0;
-          }
-          applyServerState(res, true);
-          await initFolderTree(false);
-        } else {
-          showToast(res.message || "Đã gửi yêu cầu kết nối ổ đĩa mạng.");
-        }
-      } catch (err) {
-        showToast(err.message || "Không thể kết nối ổ đĩa mạng.");
-      }
-      return;
-    }
-
-    const parent = newFolderTargetParent || state.currentFolder;
-    if (!parent) return;
-    try {
-      const res = await api("/api/fs/mkdir", { parentPath: parent, name: val }, "Đang tạo thư mục…");
-      closeNewFolderModal();
-      // Làm mới nhánh thư mục cha trên cây thư mục và tự động mở rộng
-      ftState.childrenCache.delete(res.parentPath);
-      ftState.expanded.add(res.parentPath);
-      try {
-        const ch = await api(`/api/fs/children?path=${encodeURIComponent(res.parentPath)}`);
-        ftState.childrenCache.set(res.parentPath, ch.folders || []);
-      } catch {}
-      renderFolderTree();
-      showToast(res.message || `Đã tạo thư mục '${res.name}'.`);
     } catch (err) {
-      showToast(err.message || "Không thể tạo thư mục mới.");
+      showToast(err.message || "Không thể kết nối ổ đĩa mạng.");
     }
   }
-
-  window.__openNewFolderModal = () => openNewFolderModal();
 
   function copyOrCutSelectedImages(mode) {
     const targets = getSaveTargetDocs();
@@ -4670,28 +4548,11 @@
     );
   }
 
-  function copyOrCutFolder(mode, folderPath, label = "") {
-    if (!folderPath) return;
-    const name = label || folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath;
-    state.fileClipboard = {
-      mode: mode === "cut" ? "cut" : "copy",
-      kind: "folder",
-      paths: [folderPath],
-      names: [name],
-    };
-    renderPhotoGrid();
-    renderFolderTree();
-    const verb = mode === "cut" ? "Cut" : "Copy";
-    showToast(
-      `Đã ${verb} thư mục "${name}" — nhấp chuột phải vào thư mục đích rồi chọn Paste.`
-    );
-  }
-
   async function pasteImagesToFolder(destDir = null) {
     const targetDir = destDir || state.currentFolder;
     if (!canPasteIntoFolder(targetDir)) {
       if (!state.fileClipboard.paths.length) {
-        showToast("Chưa có ảnh hoặc thư mục nào được sao chép hoặc cắt.");
+        showToast("Chưa có ảnh nào được Copy hoặc Cut.");
       } else {
         showToast("Hãy chọn một thư mục trên máy tính để dán.");
       }
@@ -4842,13 +4703,6 @@
 
   function openGridEmptyContextMenu(clientX, clientY) {
     const items = [];
-    if (isLocalFolderActive()) {
-      items.push({
-        label: "Tạo thư mục mới…",
-        shortcut: state.platform === "darwin" ? "⇧⌘N" : "Ctrl+Shift+N",
-        action: () => openNewFolderModal(state.currentFolder),
-      });
-    }
     if (canPasteIntoCurrentFolder()) {
       items.push({
         label: "Paste",
@@ -5163,92 +5017,43 @@
 
   function openFolderContextMenu(clientX, clientY, folderPath, label = "") {
     if (!folderPath) return;
-    const isLocal = true;
-    const isRoot = isRootDrivePath(folderPath);
     const isDef = isDefaultStartupFolder(folderPath);
     const isFav = isFavoriteFolder(folderPath);
     const items = [
-      {
-        label: "Mở thư mục này",
-        action: () => browseFolderPath(folderPath),
-      },
-      ...(isLocal
-        ? [
-            {
-              label: "Tạo thư mục con mới…",
-              action: () => openNewFolderModal(folderPath),
-            },
-          ]
-        : []),
-      ...(isLocal && !isRoot
-        ? [
-            {
-              label: "Đưa vào kệ Dropover",
-              action: () =>
-                addItemsToDropover([
-                  {
-                    path: folderPath,
-                    name: label || folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath,
-                    isDir: true,
-                    isImage: false,
-                    ext: "",
-                    fileSize: null,
-                  },
-                ]),
-            },
-            { sep: true },
-            {
-              label: "Đổi tên thư mục…",
-              action: () => openRenameFolderModal(folderPath, label),
-            },
-            {
-              label: "Copy",
-              action: () => copyOrCutFolder("copy", folderPath, label),
-            },
-            {
-              label: "Cut",
-              action: () => copyOrCutFolder("cut", folderPath, label),
-            },
-          ]
-        : []),
-      ...(isLocal && canPasteIntoFolder(folderPath)
+      ...(canPasteIntoFolder(folderPath)
         ? [
             {
               label: "Paste",
               action: () => pasteImagesToFolder(folderPath),
             },
-          ]
-        : []),
-      { sep: true },
-      ...(isLocal
-        ? [
-            {
-              colorPicker: true,
-              label: "Tô màu thư mục",
-              currentColor: getFolderColor(folderPath),
-              onPick: (colKey) => setFolderColor(folderPath, colKey),
-            },
             { sep: true },
-            isFav
-              ? {
-                  label: "Gỡ khỏi mục Yêu thích",
-                  action: () => removeFavoriteFolder(folderPath),
-                }
-              : {
-                  label: "♥ Thêm vào mục Yêu thích",
-                  action: () => addFavoriteFolder(folderPath, label),
-                },
           ]
         : []),
+      isFav
+        ? {
+            label: "Gỡ khỏi mục Yêu thích",
+            action: () => removeFavoriteFolder(folderPath),
+          }
+        : {
+            label: "♥ Thêm vào mục Yêu thích",
+            action: () => addFavoriteFolder(folderPath, label),
+          },
       isDef
         ? {
             label: "Bỏ đặt làm thư mục mặc định",
             action: () => setDefaultStartupFolder("", ""),
           }
         : {
-            label: "Đặt làm thư mục mặc định khi mở ứng dụng",
+            label: "Đặt làm thư mục mặc định",
             action: () => setDefaultStartupFolder(folderPath, label),
           },
+      { sep: true },
+      {
+        colorPicker: true,
+        label: "Tô màu thư mục",
+        currentColor: getFolderColor(folderPath),
+        onPick: (colKey) => setFolderColor(folderPath, colKey),
+      },
     ];
 
     showPopupContextMenu(clientX, clientY, items);
@@ -5263,17 +5068,12 @@
       state.currentFolder && normFolderPathKey(state.currentFolder) === normFolderPathKey(node.path);
     const isDef = isDefaultStartupFolder(node.path);
     const folderColor = getFolderColor(node.path);
-    const isCutFolder =
-      state.fileClipboard.mode === "cut" &&
-      state.fileClipboard.kind === "folder" &&
-      state.fileClipboard.paths.some((p) => normFolderPathKey(p) === normFolderPathKey(node.path));
 
     const row = document.createElement("div");
     row.className =
       "ft-row" +
       (isActive ? " active" : "") +
-      (folderColor ? " has-folder-color" : "") +
-      (isCutFolder ? " is-cut" : "");
+      (folderColor ? " has-folder-color" : "");
     row.dataset.path = node.path;
     row.dataset.hasChildren = node.hasChildren ? "1" : "0";
     if (folderColor) row.dataset.folderColor = folderColor;
@@ -5919,9 +5719,134 @@
       applyServerState(data, !silent);
       renderFolderTree();
     } catch (err) {
-      if (!silent) showToast(err.message || "Không mở được thư mục.");
+      if (!silent) {
+        const emsg = err.message || "Không mở được thư mục.";
+        showToast(emsg);
+        if (/quyền truy cập|permission/i.test(emsg)) {
+          openPermissionsModal();
+        }
+      }
     }
   }
+
+  async function refreshPermissionsList() {
+    if (!el.permissionsList) return;
+    try {
+      const data = await api("/api/fs/permissions");
+      const items = Array.isArray(data.items) ? data.items : [];
+      const deniedCount = Number(data.deniedCount || 0);
+      if (el.btnPermissions) {
+        el.btnPermissions.classList.toggle("perm-has-denied", deniedCount > 0);
+        el.btnPermissions.title =
+          deniedCount > 0
+            ? `Cài đặt quyền truy cập (${deniedCount} mục chưa được cấp quyền)`
+            : "Cài đặt quyền truy cập thư mục & ổ đĩa";
+      }
+      const isMac = (data.platform || state.platform) === "darwin";
+      if (el.btnPermOpenFullDisk) {
+        el.btnPermOpenFullDisk.classList.toggle("hidden", !isMac);
+      }
+      if (el.btnPermOpenFilesSettings) {
+        el.btnPermOpenFilesSettings.textContent = isMac
+          ? "Mở quyền Tệp & Thư mục"
+          : "Mở Cài đặt quyền truy cập Windows";
+      }
+      if (el.permGuideBox) {
+        el.permGuideBox.innerHTML = isMac
+          ? `Nếu trước đó bạn đã bấm <strong>Từ chối</strong> quyền truy cập trên macOS, hãy vào <strong>Cài đặt hệ thống → Quyền riêng tư &amp; Bảo mật → Tệp &amp; Thư mục</strong> (hoặc <strong>Toàn quyền truy cập ổ đĩa</strong> để mở cả Thùng rác &amp; mọi ổ đĩa gắn ngoài) rồi bật công tắc cho <strong>PicCrop</strong>.`
+          : `Nếu ổ đĩa mạng hoặc thư mục bị hạn chế quyền trên Windows, hãy nhấn <strong>Chọn ổ đĩa / thư mục…</strong> để cấp quyền hoặc mở <strong>Cài đặt quyền truy cập Windows</strong>.`;
+      }
+
+      const groups = [
+        { key: "drive", title: "Ổ đĩa & Thiết bị" },
+        { key: "cloud", title: "Đám mây" },
+        { key: "folder", title: "Thư mục hệ thống & Thùng rác" },
+      ];
+      el.permissionsList.innerHTML = "";
+      let renderedAny = false;
+      groups.forEach((g) => {
+        const list = items.filter((it) => it.category === g.key);
+        if (!list.length) return;
+        renderedAny = true;
+        const hdr = document.createElement("div");
+        hdr.className = "perm-group-title";
+        hdr.textContent = g.title;
+        el.permissionsList.appendChild(hdr);
+
+        list.forEach((it) => {
+          const row = document.createElement("div");
+          row.className = "perm-row" + (it.status === "denied" ? " is-denied" : "");
+          const isDenied = it.status === "denied";
+          row.innerHTML = `
+            ${ftIconSvg(it.icon || "folder")}
+            <div class="perm-row-info">
+              <div class="perm-row-name">${escapeHtml(it.name)}</div>
+              <div class="perm-row-path" title="${escapeHtml(it.path)}">${escapeHtml(it.path)}</div>
+            </div>
+            <span class="perm-badge ${isDenied ? "denied" : "granted"}">${isDenied ? "Chưa cấp quyền" : "Đã cấp quyền ✓"}</span>
+          `;
+          if (isDenied) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "perm-grant-btn";
+            btn.textContent = "Cấp quyền…";
+            btn.onclick = async () => {
+              const res = await api("/api/fs/permissions/open-settings", {
+                pane: it.settingsPane || "files_and_folders",
+              });
+              if (res && res.message) showToast(res.message);
+            };
+            row.appendChild(btn);
+          }
+          el.permissionsList.appendChild(row);
+        });
+      });
+
+      if (!renderedAny) {
+        el.permissionsList.innerHTML =
+          '<div class="perm-guide-box">Chưa phát hiện ổ đĩa hoặc thư mục nào cần kiểm tra.</div>';
+      }
+    } catch (err) {
+      if (el.permissionsList) {
+        el.permissionsList.innerHTML = `<div class="perm-guide-box">Không kiểm tra được quyền truy cập: ${escapeHtml(err.message || err)}</div>`;
+      }
+    }
+  }
+
+  async function openPermissionsModal() {
+    hideContextMenu();
+    if (!el.permissionsModalBackdrop) return;
+    el.permissionsModalBackdrop.classList.remove("hidden");
+    await refreshPermissionsList();
+  }
+
+  function closePermissionsModal() {
+    if (el.permissionsModalBackdrop) el.permissionsModalBackdrop.classList.add("hidden");
+  }
+
+  async function grantDriveOrFolderPermission() {
+    try {
+      const res = await api(
+        "/api/fs/permissions/grant",
+        { openAfterGrant: true },
+        "Đang mở hộp thoại chọn ổ đĩa / thư mục…"
+      );
+      if (res.cancelled) return;
+      if (res.message) showToast(res.message);
+      if (res.documents) {
+        applyServerState(res, false);
+        ftState.childrenCache.clear();
+        await initFolderTree(false);
+      }
+      await refreshPermissionsList();
+    } catch (err) {
+      showToast(err.message || "Không cấp được quyền truy cập.");
+    }
+  }
+
+  window.__openPermissionsModal = openPermissionsModal;
+  window.__saveOverwrite = handleSaveOverwrite;
+  window.__saveAs = handleSaveAs;
 
   async function initFolderTree(autoBrowseIfEmpty = false) {
     try {
@@ -5976,9 +5901,6 @@
     if (el.btnToggleFolderSidebar) el.btnToggleFolderSidebar.onclick = toggleSidebar;
     if (el.btnShowFolderSidebar) el.btnShowFolderSidebar.onclick = toggleSidebar;
     if (el.btnSingleShowSidebar) el.btnSingleShowSidebar.onclick = toggleSidebar;
-    if (el.btnNewFolderSidebar) {
-      el.btnNewFolderSidebar.onclick = () => openNewFolderModal();
-    }
     if (el.btnGridZoomOut) {
       el.btnGridZoomOut.onclick = () => setGridTileSize(state.gridTileSize - 32);
     }
@@ -6295,9 +6217,33 @@
 
     el.btnUndo.onclick = () => handleUndoAction();
     el.btnRedo.onclick = () => handleRedoAction();
-    el.btnSave.onclick = handleSaveOverwrite;
-    el.btnSaveAs.onclick = handleSaveAs;
     el.btnExportPdf.onclick = openPrintToModal;
+
+    // Hộp thoại Cài đặt quyền truy cập thư mục & ổ đĩa
+    if (el.btnPermissions) el.btnPermissions.onclick = () => openPermissionsModal();
+    if (el.btnClosePermissions) el.btnClosePermissions.onclick = closePermissionsModal;
+    if (el.btnDonePermissions) el.btnDonePermissions.onclick = closePermissionsModal;
+    if (el.permissionsModalBackdrop) {
+      el.permissionsModalBackdrop.onclick = (e) => {
+        if (e.target === el.permissionsModalBackdrop) closePermissionsModal();
+      };
+    }
+    if (el.btnPermRefresh) el.btnPermRefresh.onclick = () => refreshPermissionsList();
+    if (el.btnPermOpenFilesSettings) {
+      el.btnPermOpenFilesSettings.onclick = async () => {
+        const res = await api("/api/fs/permissions/open-settings", { pane: "files_and_folders" });
+        if (res && res.message) showToast(res.message);
+      };
+    }
+    if (el.btnPermOpenFullDisk) {
+      el.btnPermOpenFullDisk.onclick = async () => {
+        const res = await api("/api/fs/permissions/open-settings", { pane: "full_disk_access" });
+        if (res && res.message) showToast(res.message);
+      };
+    }
+    if (el.btnPermGrantPick) {
+      el.btnPermGrantPick.onclick = () => grantDriveOrFolderPermission();
+    }
 
     // Hộp thoại Print to ... (In trực tiếp ra máy in hoặc Lưu dưới dạng PDF)
     el.btnClosePrintTo.onclick = closePrintToModal;
@@ -6500,6 +6446,14 @@
         return;
       }
 
+      if (el.permissionsModalBackdrop && !el.permissionsModalBackdrop.classList.contains("hidden")) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closePermissionsModal();
+        }
+        return;
+      }
+
       if (!el.imgContextMenu.classList.contains("hidden") && e.key === "Escape") {
         e.preventDefault();
         hideContextMenu();
@@ -6565,9 +6519,6 @@
       if (mod && keyLow === "o") {
         e.preventDefault();
         openFilesDialog(!e.shiftKey);
-      } else if (mod && e.shiftKey && keyLow === "n" && !inInput) {
-        e.preventDefault();
-        openNewFolderModal();
       } else if (mod && keyLow === "f") {
         e.preventDefault();
         focusFsSearch();
@@ -6622,6 +6573,9 @@
       } else if (mod && keyLow === "b" && !inInput) {
         e.preventDefault();
         el.btnToggleFolderSidebar?.click();
+      } else if (mod && e.key === "," && !inInput) {
+        e.preventDefault();
+        openPermissionsModal();
       } else if (mod && e.key === "\\" && !inInput) {
         e.preventDefault();
         el.btnToggleInspector.click();

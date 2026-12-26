@@ -2,7 +2,7 @@
 ; Không yêu cầu quyền Administrator (cài theo người dùng hiện tại) & hỗ trợ đăng ký Trình xem ảnh mặc định.
 
 #define MyAppName "PicCrop"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0"
 #define MyAppPublisher "Lưu Thành Trung"
 #define MyAppEmail "trunglt@co-opbank.vn"
 #define MyAppExeName "PicCrop.exe"

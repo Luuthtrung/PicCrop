@@ -37,13 +37,6 @@
       <aside id="folderSidebar" class="folder-sidebar">
         <div class="sidebar-top-bar" id="sidebarTopBar">
           <div class="sidebar-top-actions">
-            <button type="button" id="btnNewFolderSidebar" class="sidebar-circle-btn" title="Tạo thư mục mới… (⇧⌘N / Ctrl+Shift+N)">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
-                <line x1="12" y1="11" x2="12" y2="17"/>
-                <line x1="9" y1="14" x2="15" y2="14"/>
-              </svg>
-            </button>
             <button type="button" id="btnRefreshFolder" class="sidebar-circle-btn" title="Làm mới cây thư mục">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="23 4 23 10 17 10"/>
@@ -118,7 +111,7 @@
               </div>
             </div>
 
-            <!-- Cụm phải: Công cụ + Tìm kiếm viên thuốc giống Apple Photos -->
+            <!-- Cụm phải: Công cụ viên thuốc giống Apple Photos -->
             <div class="topbar-right-group">
               <div class="glass-capsule topbar-pill-compact">
                 <button id="btnUndo" class="single-pill-icon" title="Hoàn tác (⌘Z / Ctrl+Z)" disabled>
@@ -133,13 +126,6 @@
                     <path d="M4 20v-7a4 4 0 0 1 4-4h12"/>
                   </svg>
                 </button>
-                <span class="capsule-sep"></span>
-                <button id="btnSave" class="pill-btn sm-pill" title="Lưu ghi đè lên file gốc (⌘S / Ctrl+S)" disabled>
-                  <span>Save</span>
-                </button>
-                <button id="btnSaveAs" class="pill-btn sm-pill" title="Lưu thành file mới (⌘⇧S / Ctrl+Shift+S)" disabled>
-                  <span>Save As</span>
-                </button>
               </div>
 
               <div class="glass-capsule topbar-pill-compact">
@@ -153,6 +139,11 @@
                     <path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/>
                     <polyline points="16 6 12 2 8 6"/>
                     <line x1="12" y1="2" x2="12" y2="15"/>
+                  </svg>
+                </button>
+                <button type="button" id="btnPermissions" class="single-pill-icon" title="Cài đặt quyền truy cập thư mục & ổ đĩa (⌘,)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
                   </svg>
                 </button>
                 <button id="btnTheme" class="single-pill-icon" title="Đổi giao diện Sáng / Tối">
@@ -895,6 +886,34 @@
     </div>
   </div>
 
+  <!-- Hộp thoại Cài đặt quyền truy cập thư mục & ổ đĩa -->
+  <div id="permissionsModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-sheet glass perm-modal" role="dialog" aria-modal="true" aria-labelledby="permModalTitle">
+      <div class="modal-header">
+        <div>
+          <h2 id="permModalTitle">Quyền truy cập thư mục &amp; ổ đĩa</h2>
+          <p id="permModalSub" class="modal-sub">Kiểm tra và cấp lại quyền truy cập cho các ổ đĩa, thư mục hoặc Thùng rác chưa được cho phép</p>
+        </div>
+        <button id="btnClosePermissions" class="mini-icon-btn" title="Đóng">✕</button>
+      </div>
+      <div class="modal-body perm-modal-body">
+        <div id="permGuideBox" class="perm-guide-box"></div>
+        <div class="perm-quick-actions">
+          <button type="button" id="btnPermOpenFilesSettings" class="pill-btn sm-pill">Mở quyền Tệp &amp; Thư mục</button>
+          <button type="button" id="btnPermOpenFullDisk" class="pill-btn sm-pill">Mở Toàn quyền truy cập ổ đĩa</button>
+          <button type="button" id="btnPermGrantPick" class="accent-pill-btn sm-pill">Chọn ổ đĩa / thư mục…</button>
+        </div>
+        <div id="permissionsList" class="perm-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btnPermRefresh" class="pill-btn">Kiểm tra lại</button>
+        <div class="modal-footer-right">
+          <button type="button" id="btnDonePermissions" class="accent-pill-btn">Xong</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Hộp thoại Giới thiệu PicCrop (dành cho thanh menu Windows) -->
   <div id="aboutModalBackdrop" class="modal-backdrop hidden">
     <div class="modal-sheet glass compact-modal about-modal" role="dialog" aria-modal="true">
@@ -903,7 +922,7 @@
           <img src="/icon.png" class="about-app-icon" alt="PicCrop" />
           <div>
             <h2 id="aboutTitle">PicCrop</h2>
-            <p id="aboutVersion" class="modal-sub">Phiên bản 1.0.0</p>
+            <p id="aboutVersion" class="modal-sub">Phiên bản 1.0</p>
           </div>
         </div>
         <button id="btnCloseAbout" class="mini-icon-btn" title="Đóng">✕</button>

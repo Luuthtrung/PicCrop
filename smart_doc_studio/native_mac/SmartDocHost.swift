@@ -688,6 +688,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         let appMenu = NSMenu(title: "PicCrop")
         appMenu.addItem(withTitle: "Giới thiệu PicCrop", action: #selector(showAbout), keyEquivalent: "")
         appMenu.addItem(withTitle: "Đặt làm trình xem ảnh mặc định…", action: #selector(setAsDefaultImageViewer), keyEquivalent: "")
+        appMenu.addItem(withTitle: "Quyền truy cập thư mục & ổ đĩa…", action: #selector(menuPermissions), keyEquivalent: ",")
         appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(withTitle: "Khôi phục mặc định…", action: #selector(menuResetDefaults), keyEquivalent: "")
         appMenu.addItem(NSMenuItem.separator())
@@ -706,8 +707,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         fileMenu.addItem(withTitle: "Mở ảnh…", action: #selector(menuOpen), keyEquivalent: "o")
         let addItem = fileMenu.addItem(withTitle: "Thêm ảnh vào danh sách…", action: #selector(menuAdd), keyEquivalent: "O")
         addItem.keyEquivalentModifierMask = [.command, .shift]
-        let newFolderItem = fileMenu.addItem(withTitle: "Thư mục mới…", action: #selector(menuNewFolder), keyEquivalent: "N")
-        newFolderItem.keyEquivalentModifierMask = [.command, .shift]
         fileMenu.addItem(withTitle: "Đặt thư mục mặc định khi mở…", action: #selector(menuPickDefaultFolder), keyEquivalent: "")
         fileMenu.addItem(NSMenuItem.separator())
         fileMenu.addItem(withTitle: "Save", action: #selector(menuSave), keyEquivalent: "s")
@@ -823,10 +822,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     }
 
     @objc private func showAbout() {
+        let ver = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.0"
         let alert = NSAlert()
         alert.messageText = "PicCrop"
         alert.informativeText = """
         Ứng dụng Crop ảnh tự động
+        Phiên bản: \(ver)
 
         Tác giả: Lưu Thành Trung
         Email: trunglt@co-opbank.vn
@@ -846,11 +847,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     }
     @objc private func menuOpen() { triggerJS("window.__openFiles?.(true);") }
     @objc private func menuAdd() { triggerJS("window.__openFiles?.(false);") }
-    @objc private func menuNewFolder() { triggerJS("window.__openNewFolderModal?.();") }
     @objc private func menuFocusSearch() { triggerJS("window.__focusFsSearch?.();") }
     @objc private func menuPickDefaultFolder() { triggerJS("window.__pickDefaultStartupFolder?.();") }
-    @objc private func menuSave() { triggerJS("document.getElementById('btnSave')?.click();") }
-    @objc private func menuSaveAs() { triggerJS("document.getElementById('btnSaveAs')?.click();") }
+    @objc private func menuSave() { triggerJS("window.__saveOverwrite?.();") }
+    @objc private func menuSaveAs() { triggerJS("window.__saveAs?.();") }
+    @objc private func menuPermissions() { triggerJS("window.__openPermissionsModal?.();") }
     @objc private func menuRename() { triggerJS("window.__openRenameCurrent?.();") }
     @objc private func menuDeleteFromComputer() { triggerJS("window.__deleteFromComputer?.();") }
     @objc private func menuExportPdf() { triggerJS("window.__openExportPdf?.();") }

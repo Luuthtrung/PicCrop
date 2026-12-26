@@ -12,6 +12,7 @@ import mimetypes
 import os
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -22,6 +23,7 @@ import unicodedata
 import urllib.parse
 import uuid
 from collections import OrderedDict, deque
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -681,11 +683,6 @@ class StudioState:
                 shutil.rmtree(td, ignore_errors=True)
         if fs_undo_dir and os.path.isdir(fs_undo_dir):
             shutil.rmtree(fs_undo_dir, ignore_errors=True)
-
-    def next_op_seq(self) -> int:
-        with self.lock:
-            self._op_seq += 1
-            return self._op_seq
 
     def mark_image_edit_action(self, *, is_undo: bool = False, is_redo: bool = False) -> None:
         with self.lock:
@@ -2075,6 +2072,108 @@ def _detect_cloud_drives(home: str) -> List[Dict[str, Any]]:
     return clouds
 
 
+def _probe_dir_permission(path_str: str) -> Tuple[str, str]:
+    """Kiểm tra nhanh quyền đọc thư mục/ổ đĩa (chỉ đọc tối đa 1 mục, <1ms)."""
+    if not path_str:
+        return "unavailable", "Đường dẫn trống"
+    abs_p = os.path.abspath(os.path.expanduser(path_str))
+    try:
+        if not os.path.exists(abs_p):
+            return "unavailable", "Không tồn tại hoặc chưa gắn"
+        with os.scandir(abs_p) as it:
+            next(it, None)
+        return "granted", "Đã cấp quyền truy cập"
+    except PermissionError:
+        return "denied", "Chưa được cấp quyền truy cập"
+    except OSError as exc:
+        if getattr(exc, "errno", None) in (1, 13):  # EPERM / EACCES
+            return "denied", "Chưa được cấp quyền truy cập"
+        return "unavailable", str(exc)
+
+
+def _scan_fs_permissions(current_folder: Optional[str] = None) -> Dict[str, Any]:
+    """Quét song song trạng thái quyền truy cập các ổ đĩa, đám mây, thư mục bảo vệ và Thùng rác."""
+    home = os.path.abspath(os.path.expanduser("~"))
+    roots = _fs_roots(current_folder)
+    candidates: List[Tuple[str, str, str, str, str]] = []
+    seen: set[str] = set()
+
+    def _queue(name: str, p: str, category: str, icon: str, settings_pane: str = "files_and_folders") -> None:
+        if not p:
+            return
+        abs_p = os.path.abspath(os.path.expanduser(p))
+        key = _norm_folder_key(abs_p)
+        if key in seen:
+            return
+        seen.add(key)
+        candidates.append((name, abs_p, category, icon, settings_pane))
+
+    # 1. Các ổ đĩa gắn trong, ổ đĩa gắn ngoài (USB/SSD) và ổ đĩa mạng
+    for vol in roots.get("volumes", []):
+        p = vol.get("path", "")
+        is_ext = sys.platform == "darwin" and p.startswith("/Volumes/")
+        _queue(vol.get("name") or p, p, "drive", "drive", "removable_volumes" if is_ext else "full_disk_access")
+    for nd in roots.get("networkDrives", []):
+        _queue(nd.get("name") or nd.get("path", ""), nd.get("path", ""), "drive", "network", "files_and_folders")
+
+    # 2. Đám mây (iCloud Drive, Google Drive, OneDrive, Dropbox)
+    for cd in roots.get("cloudDrives", []):
+        _queue(cd.get("name") or cd.get("path", ""), cd.get("path", ""), "cloud", cd.get("icon") or "cloud", "files_and_folders")
+
+    # 3. Các thư mục hệ thống được macOS/Windows bảo vệ + Thùng rác
+    for sub, icon in (("Desktop", "desktop"), ("Documents", "documents"), ("Downloads", "downloads"), ("Pictures", "pictures")):
+        _queue(sub, os.path.join(home, sub), "folder", icon, "files_and_folders")
+    if sys.platform == "darwin":
+        _queue("Thùng rác (~/.Trash)", _macos_trash_dir(), "folder", "trash", "full_disk_access")
+
+    items: List[Dict[str, Any]] = []
+    if candidates:
+        workers = min(6, len(candidates))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            statuses = list(pool.map(lambda c: _probe_dir_permission(c[1]), candidates))
+        for (name, abs_p, category, icon, settings_pane), (status, reason) in zip(candidates, statuses):
+            if status == "unavailable":
+                continue
+            items.append({
+                "name": name,
+                "path": abs_p,
+                "category": category,
+                "icon": icon,
+                "status": status,
+                "reason": reason,
+                "settingsPane": settings_pane,
+            })
+
+    denied_count = sum(1 for it in items if it["status"] == "denied")
+    return {
+        "platform": sys.platform,
+        "items": items,
+        "deniedCount": denied_count,
+    }
+
+
+def _open_os_privacy_settings(pane: str = "files_and_folders") -> Tuple[bool, str]:
+    """Mở đúng trang Cài đặt quyền truy cập của macOS / Windows."""
+    try:
+        if sys.platform == "darwin":
+            urls = {
+                "files_and_folders": "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+                "full_disk_access": "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
+                "removable_volumes": "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+            }
+            target_url = urls.get(pane, urls["files_and_folders"])
+            subprocess.Popen(["open", target_url])
+            if pane == "full_disk_access":
+                return True, "Đã mở Cài đặt hệ thống → Toàn quyền truy cập ổ đĩa (hãy bật PicCrop, sau đó mở lại ứng dụng nếu macOS yêu cầu)."
+            return True, "Đã mở Cài đặt hệ thống → Tệp & Thư mục (hãy bật công tắc cho các thư mục/ổ đĩa trong mục PicCrop)."
+        if sys.platform == "win32":
+            os.startfile("ms-settings:privacy-broadfilesystemaccess")  # type: ignore[attr-defined]
+            return True, "Đã mở Cài đặt quyền truy cập hệ thống file của Windows."
+        return False, "Hệ điều hành hiện tại không có trang cài đặt quyền riêng tư tự động."
+    except Exception as exc:
+        return False, f"Không mở được Cài đặt hệ thống: {exc}"
+
+
 def _fs_roots(current_folder: Optional[str]) -> Dict[str, Any]:
     home = os.path.expanduser("~")
     fav_specs = [
@@ -2712,19 +2811,36 @@ def create_server(
 
     static_cache: Dict[str, Tuple[float, bytes, str]] = {}
 
+    class _FastThreadingHTTPServer(ThreadingHTTPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+
     class RequestHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        timeout = 12
+
+        def setup(self) -> None:
+            super().setup()
+            try:
+                self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
+
         def log_message(self, format: str, *args: Any) -> None:
             # Tắt log console thừa để giữ terminal sạch
             return
 
         def _send_json(self, data: Any, status: int = 200) -> None:
             raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(raw)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(raw)
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
 
         def _send_bytes(
             self,
@@ -2733,12 +2849,15 @@ def create_server(
             status: int = 200,
             cache_control: str = "no-store",
         ) -> None:
-            self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(raw)))
-            self.send_header("Cache-Control", cache_control)
-            self.end_headers()
-            self.wfile.write(raw)
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", cache_control)
+                self.end_headers()
+                self.wfile.write(raw)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
 
         def _read_json(self) -> Dict[str, Any]:
             length = int(self.headers.get("Content-Length", "0") or "0")
@@ -2764,6 +2883,10 @@ def create_server(
                     roots["savedDefaultFolderLabel"] = studio.default_folder_label
                     roots["folderColors"] = dict(studio.folder_colors)
                 self._send_json(roots)
+                return
+
+            if path == "/api/fs/permissions":
+                self._send_json(_scan_fs_permissions(studio.current_folder))
                 return
 
             if path == "/api/fs/children":
@@ -4163,38 +4286,6 @@ def create_server(
                     })
                     return
 
-                if path == "/api/fs/mkdir":
-                    raw_parent = str(payload.get("parentPath") or studio.current_folder or "").strip()
-                    raw_name = str(payload.get("name") or "").strip()
-                    if not raw_parent or _is_trash_path(raw_parent):
-                        self._send_json({"error": "Không thể tạo thư mục ở vị trí này. Hãy chọn một thư mục trên máy tính."}, status=400)
-                        return
-                    abs_parent = os.path.abspath(os.path.expanduser(raw_parent))
-                    if not os.path.isdir(abs_parent):
-                        self._send_json({"error": f"Thư mục cha không tồn tại: {abs_parent}"}, status=400)
-                        return
-                    name_err = _validate_entry_name(raw_name, kind="thư mục")
-                    if name_err:
-                        self._send_json({"error": name_err}, status=400)
-                        return
-                    target_dir = os.path.join(abs_parent, raw_name)
-                    if os.path.exists(target_dir):
-                        self._send_json({"error": f"Thư mục '{raw_name}' đã tồn tại."}, status=409)
-                        return
-                    try:
-                        os.mkdir(target_dir)
-                    except OSError as exc:
-                        self._send_json({"error": f"Không thể tạo thư mục: {exc}"}, status=400)
-                        return
-                    self._send_json({
-                        "ok": True,
-                        "path": os.path.abspath(target_dir),
-                        "name": raw_name,
-                        "parentPath": abs_parent,
-                        "message": f"Đã tạo thư mục '{raw_name}'.",
-                    })
-                    return
-
                 if path == "/api/fs/favorites/add":
                     raw_path = str(payload.get("path") or "").strip()
                     raw_name = str(payload.get("name") or "").strip()
@@ -4224,64 +4315,6 @@ def create_server(
                         return
                     favs = studio.reorder_favorites([str(x) for x in raw_paths if x])
                     self._send_json({"ok": True, "favorites": favs})
-                    return
-
-                if path == "/api/fs/rename-folder":
-                    raw_path = str(payload.get("path") or "").strip()
-                    new_name = str(payload.get("newName") or "").strip()
-                    if not raw_path:
-                        self._send_json({"error": "Đường dẫn thư mục không hợp lệ."}, status=400)
-                        return
-                    abs_src = os.path.abspath(os.path.expanduser(raw_path))
-                    if not os.path.isdir(abs_src):
-                        self._send_json({"error": f"Thư mục không tồn tại: {abs_src}"}, status=404)
-                        return
-                    parent_dir = os.path.dirname(abs_src)
-                    if not parent_dir or os.path.normcase(parent_dir) == os.path.normcase(abs_src):
-                        self._send_json({"error": "Không thể đổi tên thư mục gốc / ổ đĩa."}, status=400)
-                        return
-                    name_err = _validate_entry_name(new_name, kind="thư mục")
-                    if name_err:
-                        self._send_json({"error": name_err}, status=400)
-                        return
-                    dst = os.path.join(parent_dir, new_name)
-                    if dst == abs_src:
-                        with studio.lock:
-                            colors_copy = dict(studio.folder_colors)
-                        self._send_json({
-                            **studio.serialize("Tên thư mục không thay đổi."),
-                            "ok": True,
-                            "oldPath": abs_src,
-                            "newPath": abs_src,
-                            "parentPath": parent_dir,
-                            "name": new_name,
-                            "favorites": studio.get_favorites_list(),
-                            "folderColors": colors_copy,
-                        })
-                        return
-                    same_case_insensitive = os.path.normcase(dst) == os.path.normcase(abs_src)
-                    if os.path.exists(dst) and not same_case_insensitive:
-                        self._send_json({"error": f"Đã tồn tại mục '{new_name}' trong cùng thư mục."}, status=409)
-                        return
-                    try:
-                        os.rename(abs_src, dst)
-                    except OSError as exc:
-                        self._send_json({"error": f"Không thể đổi tên thư mục: {exc}"}, status=400)
-                        return
-                    new_abs = os.path.abspath(dst)
-                    studio.update_folder_path_references(abs_src, new_abs)
-                    with studio.lock:
-                        colors_copy = dict(studio.folder_colors)
-                    self._send_json({
-                        **studio.serialize(f"Đã đổi tên thư mục thành '{new_name}'."),
-                        "ok": True,
-                        "oldPath": abs_src,
-                        "newPath": new_abs,
-                        "parentPath": parent_dir,
-                        "name": new_name,
-                        "favorites": studio.get_favorites_list(),
-                        "folderColors": colors_copy,
-                    })
                     return
 
                 if path == "/api/fs/inspect-paths":
@@ -4752,6 +4785,42 @@ def create_server(
                     self._send_json({"error": "Hành động chia sẻ không được hỗ trợ."}, status=400)
                     return
 
+                if path == "/api/fs/permissions/open-settings":
+                    pane = str(payload.get("pane") or "files_and_folders").strip().lower()
+                    ok, msg = _open_os_privacy_settings(pane)
+                    self._send_json({"ok": ok, "message": msg})
+                    return
+
+                if path == "/api/fs/permissions/grant":
+                    chosen = native_choose_folder_dialog("Chọn ổ đĩa hoặc thư mục cần cấp quyền truy cập cho PicCrop")
+                    if not chosen:
+                        self._send_json({"ok": False, "cancelled": True, "permissions": _scan_fs_permissions(studio.current_folder)})
+                        return
+                    abs_chosen = os.path.abspath(chosen)
+                    status, reason = _probe_dir_permission(abs_chosen)
+                    browsed = False
+                    if status == "granted" and bool(payload.get("openAfterGrant", False)):
+                        try:
+                            studio.browse_folder(abs_chosen)
+                            browsed = True
+                        except Exception:
+                            pass
+                    lbl = os.path.basename(abs_chosen) or abs_chosen
+                    msg = (
+                        f"Đã cấp quyền truy cập '{lbl}' thành công."
+                        if status == "granted"
+                        else f"'{lbl}' vẫn chưa có quyền truy cập ({reason}) — hãy bật PicCrop trong Cài đặt hệ thống."
+                    )
+                    self._send_json({
+                        **(studio.serialize(msg) if browsed else {"message": msg}),
+                        "ok": status == "granted",
+                        "cancelled": False,
+                        "grantedPath": abs_chosen,
+                        "status": status,
+                        "permissions": _scan_fs_permissions(studio.current_folder),
+                    })
+                    return
+
                 if path == "/api/set-default-viewer":
                     if sys.platform == "win32":
                         try:
@@ -4808,5 +4877,5 @@ def create_server(
             except Exception as exc:
                 self._send_json({"error": str(exc)}, status=500)
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), RequestHandler)
+    server = _FastThreadingHTTPServer(("127.0.0.1", port), RequestHandler)
     return server, studio
