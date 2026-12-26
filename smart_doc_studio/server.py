@@ -299,6 +299,267 @@ def _app_settings_path() -> str:
 
 
 _VALID_FOLDER_COLORS = {"red", "orange", "yellow", "green", "blue", "purple", "pink", "gray"}
+TRASH_VIRTUAL_PATH = "trash://"
+
+
+def _is_trash_path(path_str: Optional[str]) -> bool:
+    return str(path_str or "").strip().lower() == TRASH_VIRTUAL_PATH
+
+
+def _trash_index_path() -> str:
+    return os.path.join(os.path.dirname(_app_settings_path()), "trash_index.json")
+
+
+def _macos_trash_dir() -> str:
+    return os.path.expanduser("~/.Trash")
+
+
+def _load_trash_index() -> Dict[str, Dict[str, Any]]:
+    try:
+        p = _trash_index_path()
+        if os.path.isfile(p):
+            with open(p, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _save_trash_index(index: Dict[str, Dict[str, Any]]) -> None:
+    try:
+        p = _trash_index_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        # Giữ tối đa 500 bản ghi gần nhất để file nhẹ nhàng
+        if len(index) > 500:
+            items = sorted(index.items(), key=lambda kv: float(kv[1].get("deletedAt", 0.0)), reverse=True)[:500]
+            index = dict(items)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(index, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+
+
+def _record_trash_origin(trashed_path: Optional[str], orig_path: str) -> None:
+    if not trashed_path or not orig_path:
+        return
+    abs_t = os.path.abspath(trashed_path)
+    abs_o = os.path.abspath(orig_path)
+    idx = _load_trash_index()
+    idx[_norm_folder_key(abs_t)] = {
+        "trashedPath": abs_t,
+        "origPath": abs_o,
+        "deletedAt": time.time(),
+    }
+    _save_trash_index(idx)
+
+
+def _forget_trash_origin(trashed_path: Optional[str]) -> None:
+    if not trashed_path:
+        return
+    k = _norm_folder_key(trashed_path)
+    idx = _load_trash_index()
+    if k in idx:
+        idx.pop(k, None)
+        _save_trash_index(idx)
+
+
+def _list_trash_images() -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    """Liệt kê toàn bộ ảnh trong Thùng rác hệ thống (macOS ~/.Trash, Windows $Recycle.Bin, Linux Trash)."""
+    entries: List[Dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    warn_msg: Optional[str] = None
+
+    idx = _load_trash_index()
+    idx_dirty = False
+
+    if sys.platform == "darwin":
+        trash_dir = _macos_trash_dir()
+        try:
+            with os.scandir(trash_dir) as it:
+                for ent in it:
+                    name = ent.name
+                    if name.startswith("."):
+                        continue
+                    try:
+                        if not ent.is_file():
+                            continue
+                    except OSError:
+                        continue
+                    ext = os.path.splitext(name)[1].lower()
+                    if ext not in SUPPORTED_IMAGE_EXTENSIONS:
+                        continue
+                    abs_p = os.path.abspath(ent.path)
+                    key = _norm_folder_key(abs_p)
+                    seen_keys.add(key)
+                    rec = idx.get(key) or {}
+                    fsize: Optional[int] = None
+                    mtime: Optional[float] = None
+                    try:
+                        st_i = ent.stat()
+                        fsize = int(st_i.st_size)
+                        mtime = float(st_i.st_mtime)
+                    except OSError:
+                        pass
+                    entries.append({
+                        "path": abs_p,
+                        "displayName": os.path.basename(rec["origPath"]) if rec.get("origPath") else name,
+                        "origPath": rec.get("origPath"),
+                        "metaPath": None,
+                        "fileSize": fsize,
+                        "modifiedAt": float(rec.get("deletedAt") or mtime or 0.0),
+                    })
+        except PermissionError:
+            warn_msg = "macOS chưa cấp quyền đọc toàn bộ ~/.Trash — chỉ hiển thị các file đã xóa trong PicCrop."
+        except OSError:
+            pass
+
+        # Bổ sung các file đã xóa qua PicCrop trên ổ ngoài (.Trashes) hoặc khi ~/.Trash bị hạn chế quyền
+        for key, rec in list(idx.items()):
+            if key in seen_keys:
+                continue
+            tp = str(rec.get("trashedPath") or "")
+            if not tp:
+                idx.pop(key, None)
+                idx_dirty = True
+                continue
+            if not os.path.isfile(tp):
+                # Nếu không phải lỗi quyền thì xóa bản ghi cũ không còn tồn tại
+                if warn_msg is None:
+                    idx.pop(key, None)
+                    idx_dirty = True
+                continue
+            ext = os.path.splitext(tp)[1].lower()
+            if ext not in SUPPORTED_IMAGE_EXTENSIONS:
+                continue
+            seen_keys.add(key)
+            fsize = None
+            mtime = None
+            try:
+                st_i = os.stat(tp)
+                fsize = int(st_i.st_size)
+                mtime = float(st_i.st_mtime)
+            except OSError:
+                pass
+            entries.append({
+                "path": os.path.abspath(tp),
+                "displayName": os.path.basename(rec["origPath"]) if rec.get("origPath") else os.path.basename(tp),
+                "origPath": rec.get("origPath"),
+                "metaPath": None,
+                "fileSize": fsize,
+                "modifiedAt": float(rec.get("deletedAt") or mtime or 0.0),
+            })
+
+    elif sys.platform == "win32":
+        import string
+
+        for ch in string.ascii_uppercase:
+            rbin_root = f"{ch}:\\$Recycle.Bin"
+            if not os.path.isdir(rbin_root):
+                continue
+            try:
+                for sid_entry in os.scandir(rbin_root):
+                    if not sid_entry.is_dir():
+                        continue
+                    try:
+                        for ent in os.scandir(sid_entry.path):
+                            if not ent.name.startswith("$I") or not ent.is_file():
+                                continue
+                            r_path = os.path.join(sid_entry.path, "$R" + ent.name[2:])
+                            if not os.path.isfile(r_path):
+                                continue
+                            try:
+                                with open(ent.path, "rb") as f:
+                                    data = f.read(4096)
+                                if len(data) < 28:
+                                    continue
+                                ver = struct.unpack("<Q", data[:8])[0]
+                                raw_p = data[28:] if ver >= 2 else data[24:]
+                                orig_p = raw_p.decode("utf-16le", errors="ignore").split("\0", 1)[0].strip()
+                            except OSError:
+                                continue
+                            if not orig_p:
+                                continue
+                            ext = os.path.splitext(orig_p)[1].lower()
+                            if ext not in SUPPORTED_IMAGE_EXTENSIONS:
+                                continue
+                            abs_r = os.path.abspath(r_path)
+                            key = _norm_folder_key(abs_r)
+                            if key in seen_keys:
+                                continue
+                            seen_keys.add(key)
+                            fsize = None
+                            mtime = None
+                            try:
+                                st_r = os.stat(abs_r)
+                                fsize = int(st_r.st_size)
+                                mtime = float(ent.stat().st_mtime)
+                            except OSError:
+                                pass
+                            entries.append({
+                                "path": abs_r,
+                                "displayName": os.path.basename(orig_p) or os.path.basename(abs_r),
+                                "origPath": os.path.normpath(orig_p),
+                                "metaPath": os.path.abspath(ent.path),
+                                "fileSize": fsize,
+                                "modifiedAt": mtime or 0.0,
+                            })
+                    except OSError:
+                        continue
+            except OSError:
+                continue
+
+    else:
+        trash_files = os.path.expanduser("~/.local/share/Trash/files")
+        trash_info = os.path.expanduser("~/.local/share/Trash/info")
+        if os.path.isdir(trash_files):
+            try:
+                with os.scandir(trash_files) as it:
+                    for ent in it:
+                        name = ent.name
+                        if name.startswith(".") or not ent.is_file():
+                            continue
+                        ext = os.path.splitext(name)[1].lower()
+                        if ext not in SUPPORTED_IMAGE_EXTENSIONS:
+                            continue
+                        abs_p = os.path.abspath(ent.path)
+                        key = _norm_folder_key(abs_p)
+                        orig_p = (idx.get(key) or {}).get("origPath")
+                        info_f = os.path.join(trash_info, f"{name}.trashinfo")
+                        if not orig_p and os.path.isfile(info_f):
+                            try:
+                                with open(info_f, "r", encoding="utf-8") as tf:
+                                    for ln in tf:
+                                        if ln.startswith("Path="):
+                                            orig_p = urllib.parse.unquote(ln.split("=", 1)[1].strip())
+                                            break
+                            except OSError:
+                                pass
+                        fsize = None
+                        mtime = None
+                        try:
+                            st_i = ent.stat()
+                            fsize = int(st_i.st_size)
+                            mtime = float(st_i.st_mtime)
+                        except OSError:
+                            pass
+                        entries.append({
+                            "path": abs_p,
+                            "displayName": os.path.basename(orig_p) if orig_p else name,
+                            "origPath": orig_p,
+                            "metaPath": info_f if os.path.isfile(info_f) else None,
+                            "fileSize": fsize,
+                            "modifiedAt": mtime or 0.0,
+                        })
+            except OSError:
+                pass
+
+    if idx_dirty:
+        _save_trash_index(idx)
+
+    entries.sort(key=lambda item: float(item.get("modifiedAt") or 0.0), reverse=True)
+    return entries, warn_msg
 
 
 def _norm_folder_key(path_str: str) -> str:
@@ -387,6 +648,14 @@ class StudioState:
         # Công việc in & thư mục chia sẻ tạm thời (tự dọn khi thoát app)
         self._print_jobs: Dict[str, Dict[str, Any]] = {}
         self._share_temp_dirs: List[str] = []
+        self._trash_meta_by_doc_id: Dict[str, str] = {}
+        # Lịch sử Undo / Redo cho thao tác Copy / Cut / Paste file & thư mục
+        self.fs_undo_stack: List[Dict[str, Any]] = []
+        self.fs_redo_stack: List[Dict[str, Any]] = []
+        self._fs_undo_dir: Optional[str] = None
+        self._op_seq: int = 0
+        self._last_img_undo_seq: int = 0
+        self._last_img_redo_seq: int = 0
         self.on_request_quit = None
         atexit.register(self.cleanup_print_jobs)
 
@@ -396,6 +665,10 @@ class StudioState:
             self._print_jobs.clear()
             share_dirs = list(self._share_temp_dirs)
             self._share_temp_dirs.clear()
+            fs_undo_dir = self._fs_undo_dir
+            self._fs_undo_dir = None
+            self.fs_undo_stack.clear()
+            self.fs_redo_stack.clear()
         for job in jobs:
             p = job.get("pdfPath")
             if p and os.path.isfile(p):
@@ -406,6 +679,338 @@ class StudioState:
         for td in share_dirs:
             if td and os.path.isdir(td):
                 shutil.rmtree(td, ignore_errors=True)
+        if fs_undo_dir and os.path.isdir(fs_undo_dir):
+            shutil.rmtree(fs_undo_dir, ignore_errors=True)
+
+    def next_op_seq(self) -> int:
+        with self.lock:
+            self._op_seq += 1
+            return self._op_seq
+
+    def mark_image_edit_action(self, *, is_undo: bool = False, is_redo: bool = False) -> None:
+        with self.lock:
+            self._op_seq += 1
+            if is_undo:
+                self._last_img_redo_seq = self._op_seq
+            elif is_redo:
+                self._last_img_undo_seq = self._op_seq
+            else:
+                self._last_img_undo_seq = self._op_seq
+                self._last_img_redo_seq = 0
+
+    def _ensure_fs_undo_dir(self) -> str:
+        with self.lock:
+            if not self._fs_undo_dir or not os.path.isdir(self._fs_undo_dir):
+                self._fs_undo_dir = tempfile.mkdtemp(prefix="piccrop_fs_undo_")
+            return self._fs_undo_dir
+
+    def stash_overwrite_backup(self, existing_path: str) -> str:
+        """Di chuyển tạm file/thư mục bị ghi đè vào kho Undo phiên để có thể khôi phục nguyên vẹn khi nhấn Undo."""
+        bdir = self._ensure_fs_undo_dir()
+        base = os.path.basename(existing_path.rstrip("/\\")) or "item"
+        dst = os.path.join(bdir, f"bak_{uuid.uuid4().hex[:10]}_{base}")
+        shutil.move(existing_path, dst)
+        return dst
+
+    def copy_undo_backup(self, existing_path: str) -> str:
+        """Sao lưu tạm bản sao lossless của file sắp xóa vào kho Undo phiên (phục vụ Undo trên cả macOS & Windows)."""
+        bdir = self._ensure_fs_undo_dir()
+        base = os.path.basename(existing_path.rstrip("/\\")) or "item"
+        dst = os.path.join(bdir, f"del_{uuid.uuid4().hex[:10]}_{base}")
+        shutil.copy2(existing_path, dst)
+        return dst
+
+    @staticmethod
+    def _discard_fs_batch(batch: Dict[str, Any]) -> None:
+        for step in batch.get("steps") or []:
+            bak = step.get("backup")
+            if not bak or not os.path.exists(bak):
+                continue
+            try:
+                if os.path.isdir(bak):
+                    shutil.rmtree(bak, ignore_errors=True)
+                else:
+                    os.remove(bak)
+            except OSError:
+                pass
+
+    def record_fs_batch(self, label: str, steps: List[Dict[str, Any]], affected_dirs: List[str]) -> None:
+        if not steps:
+            return
+        with self.lock:
+            old_redo = list(self.fs_redo_stack)
+            self.fs_redo_stack.clear()
+            self._op_seq += 1
+            batch = {
+                "label": label,
+                "steps": steps,
+                "affectedDirs": sorted({os.path.normcase(os.path.abspath(d)) for d in affected_dirs if d}),
+                "seq": self._op_seq,
+            }
+            self.fs_undo_stack.append(batch)
+            evicted: List[Dict[str, Any]] = []
+            while len(self.fs_undo_stack) > 25:
+                evicted.append(self.fs_undo_stack.pop(0))
+        for b in old_redo + evicted:
+            self._discard_fs_batch(b)
+
+    def _refresh_folder_after_fs_change(self, affected_dirs: List[str]) -> None:
+        cur = self.current_folder
+        if not cur:
+            return
+        if _is_trash_path(cur):
+            try:
+                self.browse_folder(TRASH_VIRTUAL_PATH)
+            except Exception:
+                pass
+            return
+        if not os.path.isdir(cur):
+            return
+        cur_norm = os.path.normcase(os.path.abspath(cur))
+        if cur_norm in affected_dirs:
+            try:
+                self.browse_folder(cur)
+            except Exception:
+                pass
+
+    def undo_fs_batch(self) -> Tuple[bool, str, List[str]]:
+        with self.lock:
+            if not self.fs_undo_stack:
+                return False, "Không có thao tác file nào để hoàn tác.", []
+            batch = self.fs_undo_stack.pop()
+
+        errors: List[str] = []
+        done = 0
+        for step in reversed(batch["steps"]):
+            kind = step.get("kind")
+            src = step.get("src", "")
+            dst = step.get("dst", "")
+            bak = step.get("backup") or ""
+            try:
+                if kind == "copy_file":
+                    if dst and os.path.isfile(dst):
+                        os.remove(dst)
+                    if bak and os.path.exists(bak):
+                        os.makedirs(os.path.dirname(dst), exist_ok=True)
+                        shutil.move(bak, dst)
+                    done += 1
+                elif kind == "move_file":
+                    if dst and os.path.isfile(dst):
+                        os.makedirs(os.path.dirname(src), exist_ok=True)
+                        shutil.move(dst, src)
+                    else:
+                        errors.append(f"Không tìm thấy '{os.path.basename(dst)}' để hoàn tác.")
+                        continue
+                    if bak and os.path.exists(bak):
+                        os.makedirs(os.path.dirname(dst), exist_ok=True)
+                        shutil.move(bak, dst)
+                    done += 1
+                elif kind == "copy_dir":
+                    if dst and os.path.isdir(dst):
+                        shutil.rmtree(dst)
+                    if bak and os.path.exists(bak):
+                        os.makedirs(os.path.dirname(dst), exist_ok=True)
+                        shutil.move(bak, dst)
+                    done += 1
+                elif kind == "move_dir":
+                    if dst and os.path.isdir(dst):
+                        os.makedirs(os.path.dirname(src), exist_ok=True)
+                        shutil.move(dst, src)
+                        self.update_folder_path_references(dst, src)
+                    else:
+                        errors.append(f"Không tìm thấy thư mục '{os.path.basename(dst)}' để hoàn tác.")
+                        continue
+                    if bak and os.path.exists(bak):
+                        os.makedirs(os.path.dirname(dst), exist_ok=True)
+                        shutil.move(bak, dst)
+                    done += 1
+                elif kind == "mkdir_created":
+                    if dst and os.path.isdir(dst):
+                        try:
+                            os.rmdir(dst)
+                        except OSError:
+                            pass
+                    done += 1
+                elif kind == "rmdir_removed":
+                    if src:
+                        os.makedirs(src, exist_ok=True)
+                    done += 1
+                elif kind == "remap_ref":
+                    if dst and src:
+                        self.update_folder_path_references(dst, src)
+                    done += 1
+                elif kind == "delete_file":
+                    if not src:
+                        continue
+                    if os.path.exists(src):
+                        errors.append(f"Đã tồn tại '{os.path.basename(src)}' nên không thể khôi phục đè.")
+                        continue
+                    trashed = step.get("trashedPath") or ""
+                    restored = False
+                    os.makedirs(os.path.dirname(src), exist_ok=True)
+                    if trashed:
+                        if sys.platform == "darwin":
+                            if _mac_restore_from_trash(trashed, src):
+                                _forget_trash_origin(trashed)
+                                step["trashedPath"] = ""
+                                restored = True
+                        elif os.path.exists(trashed):
+                            try:
+                                shutil.move(trashed, src)
+                                _forget_trash_origin(trashed)
+                                step["trashedPath"] = ""
+                                restored = True
+                            except OSError:
+                                restored = False
+                    if not restored and bak and os.path.isfile(bak):
+                        shutil.copy2(bak, src)
+                        restored = True
+                        # Nếu khôi phục từ bản sao lưu mà bản trong Thùng rác vẫn còn -> xóa luôn khỏi Thùng rác
+                        if trashed:
+                            if sys.platform == "darwin":
+                                _mac_remove_from_trash(trashed)
+                            elif os.path.exists(trashed):
+                                try:
+                                    os.remove(trashed)
+                                except OSError:
+                                    pass
+                            _forget_trash_origin(trashed)
+                            step["trashedPath"] = ""
+                        elif sys.platform == "win32":
+                            _win32_remove_from_recycle_bin(src)
+                    if not restored:
+                        errors.append(f"Không còn bản sao lưu để khôi phục '{os.path.basename(src)}'.")
+                        continue
+                    if not self.current_folder:
+                        try:
+                            with self.lock:
+                                self.documents.append(ImageDocument.from_disk_path_lazy(src))
+                                if self.selected_index < 0:
+                                    self.selected_index = 0
+                        except Exception:
+                            pass
+                    done += 1
+            except OSError as exc:
+                errors.append(f"{os.path.basename(dst or src)}: {exc}")
+
+        with self.lock:
+            self._op_seq += 1
+            batch["seq"] = self._op_seq
+            self.fs_redo_stack.append(batch)
+
+        self._refresh_folder_after_fs_change(batch.get("affectedDirs") or [])
+        msg = f"Đã hoàn tác: {batch['label']}"
+        if errors:
+            msg += f" ({len(errors)} lỗi)"
+        return done > 0 or not errors, msg, errors
+
+    def redo_fs_batch(self) -> Tuple[bool, str, List[str]]:
+        with self.lock:
+            if not self.fs_redo_stack:
+                return False, "Không có thao tác file nào để làm lại.", []
+            batch = self.fs_redo_stack.pop()
+
+        errors: List[str] = []
+        done = 0
+        for step in batch["steps"]:
+            kind = step.get("kind")
+            src = step.get("src", "")
+            dst = step.get("dst", "")
+            bak = step.get("backup") or ""
+            try:
+                if kind == "copy_file":
+                    if not os.path.isfile(src):
+                        errors.append(f"Không tìm thấy file nguồn '{os.path.basename(src)}' để làm lại.")
+                        continue
+                    if bak and os.path.exists(dst):
+                        os.makedirs(os.path.dirname(bak), exist_ok=True)
+                        shutil.move(dst, bak)
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copy2(src, dst)
+                    done += 1
+                elif kind == "move_file":
+                    if not os.path.isfile(src):
+                        errors.append(f"Không tìm thấy file nguồn '{os.path.basename(src)}' để làm lại.")
+                        continue
+                    if bak and os.path.exists(dst):
+                        os.makedirs(os.path.dirname(bak), exist_ok=True)
+                        shutil.move(dst, bak)
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.move(src, dst)
+                    done += 1
+                elif kind == "copy_dir":
+                    if not os.path.isdir(src):
+                        errors.append(f"Không tìm thấy thư mục nguồn '{os.path.basename(src)}' để làm lại.")
+                        continue
+                    if bak and os.path.exists(dst):
+                        os.makedirs(os.path.dirname(bak), exist_ok=True)
+                        shutil.move(dst, bak)
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copytree(src, dst)
+                    done += 1
+                elif kind == "move_dir":
+                    if not os.path.isdir(src):
+                        errors.append(f"Không tìm thấy thư mục nguồn '{os.path.basename(src)}' để làm lại.")
+                        continue
+                    if bak and os.path.exists(dst):
+                        os.makedirs(os.path.dirname(bak), exist_ok=True)
+                        shutil.move(dst, bak)
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.move(src, dst)
+                    self.update_folder_path_references(src, dst)
+                    done += 1
+                elif kind == "mkdir_created":
+                    if dst:
+                        os.makedirs(dst, exist_ok=True)
+                    done += 1
+                elif kind == "rmdir_removed":
+                    if src and os.path.isdir(src):
+                        try:
+                            os.rmdir(src)
+                        except OSError:
+                            pass
+                    done += 1
+                elif kind == "remap_ref":
+                    if src and dst:
+                        self.update_folder_path_references(src, dst)
+                    done += 1
+                elif kind == "delete_file":
+                    if not src or not os.path.isfile(src):
+                        errors.append(f"Không tìm thấy '{os.path.basename(src)}' để xóa lại.")
+                        continue
+                    if not bak or not os.path.isfile(bak):
+                        bak = self.copy_undo_backup(src)
+                        step["backup"] = bak
+                    trashed_new = move_to_trash(src)
+                    step["trashedPath"] = trashed_new or ""
+                    if trashed_new:
+                        _record_trash_origin(trashed_new, src)
+                    if not self.current_folder:
+                        norm_s = os.path.normcase(os.path.abspath(src))
+                        with self.lock:
+                            kept_docs = []
+                            for d in self.documents:
+                                if d.file_path and os.path.normcase(os.path.abspath(d.file_path)) == norm_s:
+                                    d.dispose()
+                                    self.clear_thumb_cache(d.doc_id)
+                                else:
+                                    kept_docs.append(d)
+                            self.documents = kept_docs
+                            self.selected_index = min(self.selected_index, len(self.documents) - 1) if self.documents else -1
+                    done += 1
+            except OSError as exc:
+                errors.append(f"{os.path.basename(src or dst)}: {exc}")
+
+        with self.lock:
+            self._op_seq += 1
+            batch["seq"] = self._op_seq
+            self.fs_undo_stack.append(batch)
+
+        self._refresh_folder_after_fs_change(batch.get("affectedDirs") or [])
+        msg = f"Đã làm lại: {batch['label']}"
+        if errors:
+            msg += f" ({len(errors)} lỗi)"
+        return done > 0 or not errors, msg, errors
 
     def clear_thumb_cache(self, doc_id: Optional[str] = None) -> None:
         with self.lock:
@@ -667,6 +1272,16 @@ class StudioState:
                     "folderColors": dict(self.folder_colors),
                 },
                 "aiCrop": self.ai_config.to_public_dict(),
+                "fsHistory": {
+                    "canUndo": len(self.fs_undo_stack) > 0,
+                    "canRedo": len(self.fs_redo_stack) > 0,
+                    "undoLabel": self.fs_undo_stack[-1]["label"] if self.fs_undo_stack else "",
+                    "redoLabel": self.fs_redo_stack[-1]["label"] if self.fs_redo_stack else "",
+                    "undoSeq": self.fs_undo_stack[-1]["seq"] if self.fs_undo_stack else 0,
+                    "redoSeq": self.fs_redo_stack[-1]["seq"] if self.fs_redo_stack else 0,
+                    "imgUndoSeq": self._last_img_undo_seq,
+                    "imgRedoSeq": self._last_img_redo_seq,
+                },
                 "pageSizes": list(PAGE_SIZES_MM.keys()),
                 "message": message,
             }
@@ -811,7 +1426,40 @@ class StudioState:
         return loaded, cropped_cnt, errors
 
     def browse_folder(self, folder_path: str) -> Tuple[int, List[str]]:
-        """Duyệt nhanh toàn bộ ảnh trong 1 thư mục kiểu Finder (chỉ đọc header, 0 MB pixel RAM)."""
+        """Duyệt nhanh toàn bộ ảnh trong 1 thư mục (hoặc Thùng rác hệ thống `trash://`) kiểu Finder."""
+        if _is_trash_path(folder_path):
+            trash_items, warn = _list_trash_images()
+            new_docs: List[ImageDocument] = []
+            meta_map: Dict[str, str] = {}
+            errors: List[str] = [warn] if warn and not trash_items else []
+            header_limit = len(trash_items) if len(trash_items) <= 48 else 24
+            for idx, item in enumerate(trash_items):
+                try:
+                    doc = ImageDocument.from_disk_path_lazy(
+                        item["path"],
+                        display_name=item["displayName"],
+                        read_header=(idx < header_limit),
+                        file_size=item.get("fileSize"),
+                        modified_at=item.get("modifiedAt"),
+                    )
+                    doc.source = "trash"
+                    doc.external_id = item.get("origPath")
+                    if item.get("metaPath"):
+                        meta_map[doc.doc_id] = str(item["metaPath"])
+                    new_docs.append(doc)
+                except Exception as exc:
+                    errors.append(f"{item.get('displayName') or item.get('path')}: {exc}")
+            with self.lock:
+                for old in self.documents:
+                    old.dispose()
+                self.documents = new_docs
+                self._trash_meta_by_doc_id = meta_map
+                self._thumb_cache.clear()
+                self.current_folder = TRASH_VIRTUAL_PATH
+                self.selected_index = 0 if new_docs else -1
+            gc.collect()
+            return len(new_docs), errors
+
         abs_dir = os.path.abspath(os.path.expanduser(folder_path))
         if not os.path.isdir(abs_dir):
             raise FileNotFoundError(f"Thư mục không tồn tại: {abs_dir}")
@@ -936,14 +1584,216 @@ class StudioState:
         return loaded, cropped_cnt, errors
 
 
-def move_to_trash(file_path: str) -> None:
-    """Chuyển file vào Thùng rác (Trash trên macOS / Recycle Bin trên Windows) để có thể khôi phục."""
+_MAC_OBJC_LOCK = threading.Lock()
+_MAC_OBJC_RT: Optional[Dict[str, Any]] = None
+
+
+def _get_mac_objc_rt() -> Optional[Dict[str, Any]]:
+    """Khởi tạo 1 lần runtime Objective-C Foundation trên macOS để thao tác NSFileManager trực tiếp (<1ms)."""
+    global _MAC_OBJC_RT
+    if sys.platform != "darwin":
+        return None
+    if _MAC_OBJC_RT is not None:
+        return _MAC_OBJC_RT
+    with _MAC_OBJC_LOCK:
+        if _MAC_OBJC_RT is not None:
+            return _MAC_OBJC_RT
+        try:
+            objc = ctypes.cdll.LoadLibrary("/usr/lib/libobjc.A.dylib")
+            ctypes.cdll.LoadLibrary("/System/Library/Frameworks/Foundation.framework/Foundation")
+            objc.objc_getClass.argtypes = [ctypes.c_char_p]
+            objc.objc_getClass.restype = ctypes.c_void_p
+            objc.sel_registerName.argtypes = [ctypes.c_char_p]
+            objc.sel_registerName.restype = ctypes.c_void_p
+            msg_addr = ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value
+            _MAC_OBJC_RT = {
+                "sel": objc.sel_registerName,
+                "NSAutoreleasePool": objc.objc_getClass(b"NSAutoreleasePool"),
+                "NSString": objc.objc_getClass(b"NSString"),
+                "NSURL": objc.objc_getClass(b"NSURL"),
+                "NSFileManager": objc.objc_getClass(b"NSFileManager"),
+                "call_0": ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr),
+                "call_0_void": ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(msg_addr),
+                "call_1_str": ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p)(msg_addr),
+                "call_1_obj": ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr),
+                "call_utf8": ctypes.CFUNCTYPE(ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p)(msg_addr),
+                "trash_fn": ctypes.CFUNCTYPE(
+                    ctypes.c_bool,
+                    ctypes.c_void_p,
+                    ctypes.c_void_p,
+                    ctypes.c_void_p,
+                    ctypes.POINTER(ctypes.c_void_p),
+                    ctypes.POINTER(ctypes.c_void_p),
+                )(msg_addr),
+                "move_fn": ctypes.CFUNCTYPE(
+                    ctypes.c_bool,
+                    ctypes.c_void_p,
+                    ctypes.c_void_p,
+                    ctypes.c_void_p,
+                    ctypes.c_void_p,
+                    ctypes.POINTER(ctypes.c_void_p),
+                )(msg_addr),
+                "remove_fn": ctypes.CFUNCTYPE(
+                    ctypes.c_bool,
+                    ctypes.c_void_p,
+                    ctypes.c_void_p,
+                    ctypes.c_void_p,
+                    ctypes.POINTER(ctypes.c_void_p),
+                )(msg_addr),
+            }
+            return _MAC_OBJC_RT
+        except Exception:
+            return None
+
+
+def _mac_trash_item(abs_path: str) -> Tuple[bool, Optional[str]]:
+    """Đưa file vào Thùng rác macOS qua NSFileManager gốc và trả về đường dẫn thực tế trong Thùng rác."""
+    rt = _get_mac_objc_rt()
+    if rt is None:
+        return False, None
+    sel = rt["sel"]
+    pool = rt["call_0"](rt["call_0"](rt["NSAutoreleasePool"], sel(b"alloc")), sel(b"init"))
+    try:
+        ns_p = rt["call_1_str"](rt["NSString"], sel(b"stringWithUTF8String:"), abs_path.encode("utf-8"))
+        url = rt["call_1_obj"](rt["NSURL"], sel(b"fileURLWithPath:"), ns_p)
+        fm = rt["call_0"](rt["NSFileManager"], sel(b"defaultManager"))
+        res_url = ctypes.c_void_p(0)
+        err_ptr = ctypes.c_void_p(0)
+        ok = bool(
+            rt["trash_fn"](
+                fm,
+                sel(b"trashItemAtURL:resultingItemURL:error:"),
+                url,
+                ctypes.byref(res_url),
+                ctypes.byref(err_ptr),
+            )
+        )
+        trashed_path: Optional[str] = None
+        if ok and res_url.value:
+            ns_res = rt["call_0"](res_url.value, sel(b"path"))
+            if ns_res:
+                raw = rt["call_utf8"](ns_res, sel(b"UTF8String"))
+                if raw:
+                    trashed_path = raw.decode("utf-8", errors="surrogateescape")
+        return ok, trashed_path
+    except Exception:
+        return False, None
+    finally:
+        rt["call_0_void"](pool, sel(b"drain"))
+
+
+def _mac_restore_from_trash(trashed_path: str, dst_path: str) -> bool:
+    """Di chuyển file trực tiếp từ Thùng rác macOS về lại vị trí gốc (xóa sạch khỏi Thùng rác)."""
+    rt = _get_mac_objc_rt()
+    if rt is None or not trashed_path or not dst_path:
+        return False
+    sel = rt["sel"]
+    pool = rt["call_0"](rt["call_0"](rt["NSAutoreleasePool"], sel(b"alloc")), sel(b"init"))
+    try:
+        ns_src = rt["call_1_str"](rt["NSString"], sel(b"stringWithUTF8String:"), trashed_path.encode("utf-8"))
+        ns_dst = rt["call_1_str"](rt["NSString"], sel(b"stringWithUTF8String:"), dst_path.encode("utf-8"))
+        url_src = rt["call_1_obj"](rt["NSURL"], sel(b"fileURLWithPath:"), ns_src)
+        url_dst = rt["call_1_obj"](rt["NSURL"], sel(b"fileURLWithPath:"), ns_dst)
+        fm = rt["call_0"](rt["NSFileManager"], sel(b"defaultManager"))
+        err_ptr = ctypes.c_void_p(0)
+        ok = bool(rt["move_fn"](fm, sel(b"moveItemAtURL:toURL:error:"), url_src, url_dst, ctypes.byref(err_ptr)))
+        return ok and os.path.exists(dst_path)
+    except Exception:
+        return False
+    finally:
+        rt["call_0_void"](pool, sel(b"drain"))
+
+
+def _mac_remove_from_trash(trashed_path: str) -> bool:
+    """Xóa mục bản sao còn lại trong Thùng rác macOS sau khi đã khôi phục file thành công."""
+    rt = _get_mac_objc_rt()
+    if rt is None or not trashed_path:
+        return False
+    sel = rt["sel"]
+    pool = rt["call_0"](rt["call_0"](rt["NSAutoreleasePool"], sel(b"alloc")), sel(b"init"))
+    try:
+        ns_p = rt["call_1_str"](rt["NSString"], sel(b"stringWithUTF8String:"), trashed_path.encode("utf-8"))
+        url = rt["call_1_obj"](rt["NSURL"], sel(b"fileURLWithPath:"), ns_p)
+        fm = rt["call_0"](rt["NSFileManager"], sel(b"defaultManager"))
+        err_ptr = ctypes.c_void_p(0)
+        return bool(rt["remove_fn"](fm, sel(b"removeItemAtURL:error:"), url, ctypes.byref(err_ptr)))
+    except Exception:
+        return False
+    finally:
+        rt["call_0_void"](pool, sel(b"drain"))
+
+
+def _win32_remove_from_recycle_bin(orig_path: str) -> None:
+    """Dọn bản sao tương ứng trong Windows Recycle Bin sau khi Undo khôi phục file thành công."""
+    if sys.platform != "win32" or not orig_path:
+        return
+    try:
+        abs_p = os.path.normpath(os.path.abspath(orig_path))
+        drive = os.path.splitdrive(abs_p)[0]
+        if not drive:
+            return
+        rbin_root = f"{drive}\\$Recycle.Bin"
+        if not os.path.isdir(rbin_root):
+            return
+        want = os.path.normcase(abs_p)
+        best: Optional[Tuple[float, str, str]] = None
+        for sid_entry in os.scandir(rbin_root):
+            if not sid_entry.is_dir():
+                continue
+            try:
+                for entry in os.scandir(sid_entry.path):
+                    if not entry.name.startswith("$I") or not entry.is_file():
+                        continue
+                    try:
+                        with open(entry.path, "rb") as f:
+                            data = f.read(4096)
+                        if len(data) < 28:
+                            continue
+                        ver = struct.unpack("<Q", data[:8])[0]
+                        raw_p = data[28:] if ver >= 2 else data[24:]
+                        decoded = raw_p.decode("utf-16le", errors="ignore").split("\0", 1)[0]
+                        if os.path.normcase(os.path.normpath(decoded)) == want:
+                            r_path = os.path.join(sid_entry.path, "$R" + entry.name[2:])
+                            mt = entry.stat().st_mtime
+                            if best is None or mt > best[0]:
+                                best = (mt, entry.path, r_path)
+                    except OSError:
+                        continue
+            except OSError:
+                continue
+        if best is not None:
+            _, i_path, r_path = best
+            if os.path.isdir(r_path):
+                shutil.rmtree(r_path, ignore_errors=True)
+            elif os.path.exists(r_path):
+                try:
+                    os.remove(r_path)
+                except OSError:
+                    pass
+            if os.path.exists(i_path):
+                try:
+                    os.remove(i_path)
+                except OSError:
+                    pass
+    except Exception:
+        pass
+
+
+def move_to_trash(file_path: str) -> Optional[str]:
+    """Chuyển file vào Thùng rác (Trash trên macOS / Recycle Bin trên Windows) để có thể khôi phục.
+
+    Trả về đường dẫn mới trong Thùng rác (nếu hệ điều hành cung cấp), ngược lại trả về None.
+    """
     abs_path = os.path.abspath(file_path)
     if not os.path.exists(abs_path):
         raise FileNotFoundError(f"Không tìm thấy file: {abs_path}")
 
     if sys.platform == "darwin":
-        # Dùng API gốc Cocoa NSFileManager.trashItemAtURL (không hiện pop-up hỏi quyền Finder, hỗ trợ Put Back)
+        # Ưu tiên 1: Gọi trực tiếp NSFileManager.trashItemAtURL:resultingItemURL:error: (<1ms, trả về đúng đường dẫn trong Thùng rác)
+        ok, trashed_path = _mac_trash_item(abs_path)
+        if ok and not os.path.exists(abs_path):
+            return trashed_path
+        # Ưu tiên 2: JXA NSFileManager dự phòng
         jxa = (
             "ObjC.import('Foundation');"
             "var path = $.NSProcessInfo.processInfo.environment.objectForKey('PICCROP_TRASH_PATH');"
@@ -961,8 +1811,8 @@ def move_to_trash(file_path: str) -> None:
             env=env,
             check=False,
         )
-        if proc.returncode == 0 and not os.path.exists(abs_path):
-            return
+        if not os.path.exists(abs_path):
+            return None
         # Dự phòng: chuyển trực tiếp vào ~/.Trash
         trash_dir = os.path.expanduser("~/.Trash")
         if os.path.isdir(trash_dir):
@@ -974,7 +1824,7 @@ def move_to_trash(file_path: str) -> None:
                 dst = os.path.join(trash_dir, f"{stem} {counter}{ext}")
                 counter += 1
             shutil.move(abs_path, dst)
-            return
+            return dst
         raise OSError((proc.stderr or "Không thể chuyển file vào Thùng rác.").strip())
 
     if sys.platform == "win32":
@@ -1012,14 +1862,14 @@ def move_to_trash(file_path: str) -> None:
         res = shell32.SHFileOperationW(ctypes.byref(op))
         if res != 0 or op.fAnyOperationsAborted:
             raise OSError(f"Không thể chuyển file vào Recycle Bin (mã lỗi {res}).")
-        return
+        return None
 
     # Linux: ưu tiên gio trash / trash-put, dự phòng FreeDesktop Trash
     for cmd in (["gio", "trash", abs_path], ["trash-put", abs_path]):
         if shutil.which(cmd[0]):
             proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
             if proc.returncode == 0:
-                return
+                return None
     trash_files = os.path.expanduser("~/.local/share/Trash/files")
     os.makedirs(trash_files, exist_ok=True)
     base = os.path.basename(abs_path)
@@ -1030,6 +1880,7 @@ def move_to_trash(file_path: str) -> None:
         dst = os.path.join(trash_files, f"{stem}_{counter}{ext}")
         counter += 1
     shutil.move(abs_path, dst)
+    return dst
 
 
 _MAC_PACKAGE_SUFFIXES = (".app", ".photoslibrary", ".bundle", ".framework", ".pkg", ".rtfd", ".xcodeproj", ".xcworkspace")
@@ -1348,6 +2199,12 @@ def _fs_roots(current_folder: Optional[str]) -> Dict[str, Any]:
         "cloudDrives": cloud_drives,
         "volumes": volumes,
         "networkDrives": network_drives,
+        "trash": {
+            "name": "Thùng rác",
+            "path": TRASH_VIRTUAL_PATH,
+            "icon": "trash",
+            "hasChildren": False,
+        },
     }
 
 
@@ -1447,14 +2304,22 @@ def _unique_dest_dir_path(dest_dir: str, folder_name: str) -> str:
         idx += 1
 
 
-def _merge_directory(src_dir: str, dst_dir: str, mode: str) -> None:
-    """Trộn đệ quy toàn bộ nội dung thư mục nguồn vào thư mục đích (giữ an toàn file trùng tên bên trong bằng hậu tố _copy)."""
-    os.makedirs(dst_dir, exist_ok=True)
+def _merge_directory(
+    src_dir: str,
+    dst_dir: str,
+    mode: str,
+    log_steps: Optional[List[Dict[str, Any]]] = None,
+) -> None:
+    """Trộn đệ quy toàn bộ nội dung thư mục nguồn vào thư mục đích (ghi nhật ký từng bước để Undo/Redo an toàn)."""
+    if not os.path.isdir(dst_dir):
+        os.makedirs(dst_dir, exist_ok=True)
+        if log_steps is not None:
+            log_steps.append({"kind": "mkdir_created", "dst": os.path.abspath(dst_dir)})
     with os.scandir(src_dir) as it:
         entries = list(it)
     for entry in entries:
-        src_item = entry.path
-        dst_item = os.path.join(dst_dir, entry.name)
+        src_item = os.path.abspath(entry.path)
+        dst_item = os.path.abspath(os.path.join(dst_dir, entry.name))
         try:
             is_sub = entry.is_dir(follow_symlinks=False)
         except OSError:
@@ -1463,25 +2328,41 @@ def _merge_directory(src_dir: str, dst_dir: str, mode: str) -> None:
             if not os.path.exists(dst_item):
                 if mode == "cut":
                     shutil.move(src_item, dst_item)
+                    if log_steps is not None:
+                        log_steps.append({"kind": "move_dir", "src": src_item, "dst": dst_item})
                 else:
                     shutil.copytree(src_item, dst_item)
+                    if log_steps is not None:
+                        log_steps.append({"kind": "copy_dir", "src": src_item, "dst": dst_item})
             elif os.path.isdir(dst_item):
-                _merge_directory(src_item, dst_item, mode)
+                _merge_directory(src_item, dst_item, mode, log_steps=log_steps)
             else:
-                alt_dir = _unique_dest_dir_path(dst_dir, entry.name)
+                alt_dir = os.path.abspath(_unique_dest_dir_path(dst_dir, entry.name))
                 if mode == "cut":
                     shutil.move(src_item, alt_dir)
+                    if log_steps is not None:
+                        log_steps.append({"kind": "move_dir", "src": src_item, "dst": alt_dir})
                 else:
                     shutil.copytree(src_item, alt_dir)
+                    if log_steps is not None:
+                        log_steps.append({"kind": "copy_dir", "src": src_item, "dst": alt_dir})
         else:
-            target_file = _unique_dest_path(dst_dir, entry.name) if os.path.exists(dst_item) else dst_item
+            target_file = os.path.abspath(
+                _unique_dest_path(dst_dir, entry.name) if os.path.exists(dst_item) else dst_item
+            )
             if mode == "cut":
                 shutil.move(src_item, target_file)
+                if log_steps is not None:
+                    log_steps.append({"kind": "move_file", "src": src_item, "dst": target_file})
             else:
                 shutil.copy2(src_item, target_file)
+                if log_steps is not None:
+                    log_steps.append({"kind": "copy_file", "src": src_item, "dst": target_file})
     if mode == "cut":
         try:
-            shutil.rmtree(src_dir)
+            os.rmdir(src_dir)
+            if log_steps is not None:
+                log_steps.append({"kind": "rmdir_removed", "src": os.path.abspath(src_dir)})
         except OSError:
             pass
 
@@ -2305,15 +3186,37 @@ def create_server(
                     no_disk_path = 0
                     errors: List[str] = []
                     deleted_ids = set()
+                    undo_steps: List[Dict[str, Any]] = []
+                    affected_dirs: List[str] = []
 
                     for d in targets:
                         fpath = d.file_path
                         if fpath and os.path.isfile(fpath):
+                            abs_fp = os.path.abspath(fpath)
+                            bak_path = ""
                             try:
-                                move_to_trash(fpath)
+                                try:
+                                    bak_path = studio.copy_undo_backup(abs_fp)
+                                except OSError:
+                                    bak_path = ""
+                                trashed_path = move_to_trash(abs_fp)
+                                if trashed_path:
+                                    _record_trash_origin(trashed_path, abs_fp)
                                 deleted_disk += 1
                                 deleted_ids.add(d.doc_id)
+                                undo_steps.append({
+                                    "kind": "delete_file",
+                                    "src": abs_fp,
+                                    "backup": bak_path,
+                                    "trashedPath": trashed_path or "",
+                                })
+                                affected_dirs.append(os.path.dirname(abs_fp))
                             except OSError as exc:
+                                if bak_path and os.path.isfile(bak_path):
+                                    try:
+                                        os.remove(bak_path)
+                                    except OSError:
+                                        pass
                                 errors.append(f"{d.display_name}: {exc}")
                         else:
                             no_disk_path += 1
@@ -2332,6 +3235,14 @@ def create_server(
                             studio.selected_index = -1
                         else:
                             studio.selected_index = min(studio.selected_index, len(studio.documents) - 1)
+
+                    if undo_steps:
+                        del_label = (
+                            f"Xóa '{os.path.basename(undo_steps[0]['src'])}'"
+                            if len(undo_steps) == 1
+                            else f"Xóa {len(undo_steps)} file"
+                        )
+                        studio.record_fs_batch(del_label, undo_steps, affected_dirs)
 
                     gc.collect()
                     if deleted_disk > 0:
@@ -2451,6 +3362,7 @@ def create_server(
                         if source == "original":
                             doc.detected_quad = [[float(pt[0]), float(pt[1])] for pt in norm_quad]
                         msg = f"Đã crop & nắn phẳng 4 góc ({doc.size_label} px)"
+                    studio.mark_image_edit_action()
                     self._send_json(studio.serialize(msg))
                     return
 
@@ -2774,6 +3686,12 @@ def create_server(
                             self._send_json({"error": f"Lệnh không hợp lệ: {op}"}, status=400)
                             return
 
+                    if op == "undo":
+                        studio.mark_image_edit_action(is_undo=True)
+                    elif op == "redo":
+                        studio.mark_image_edit_action(is_redo=True)
+                    else:
+                        studio.mark_image_edit_action()
                     self._send_json(studio.serialize(msg))
                     return
 
@@ -3109,14 +4027,146 @@ def create_server(
                     count, errs = studio.browse_folder(raw_dir)
                     msg = ""
                     if errs:
-                        msg = f"Đã tải {count} ảnh ({len(errs)} file không đọc được)."
+                        msg = errs[0] if _is_trash_path(raw_dir) and count == 0 else f"Đã tải {count} ảnh ({len(errs)} file không đọc được)."
                     self._send_json({**studio.serialize(msg), "folderImageCount": count})
+                    return
+
+                if path == "/api/fs/trash/restore":
+                    ids_set = {str(i) for i in (payload.get("ids") or [])}
+                    raw_dest = str(payload.get("destDir") or "").strip()
+                    choose_dest = bool(payload.get("chooseDest", False))
+                    with studio.lock:
+                        if ids_set:
+                            targets = [d for d in studio.documents if d.doc_id in ids_set and d.source == "trash"]
+                        else:
+                            cur = studio.current_doc()
+                            targets = [cur] if (cur is not None and cur.source == "trash") else []
+                        meta_snapshot = dict(studio._trash_meta_by_doc_id)
+
+                    if not targets:
+                        self._send_json({"error": "Chưa chọn ảnh nào trong Thùng rác để khôi phục."}, status=400)
+                        return
+
+                    chosen_dir: Optional[str] = os.path.abspath(os.path.expanduser(raw_dest)) if raw_dest else None
+                    if choose_dest or (not chosen_dir and any(not d.external_id for d in targets)):
+                        picked = native_choose_folder_dialog("Chọn thư mục khôi phục ảnh từ Thùng rác")
+                        if not picked:
+                            self._send_json({**studio.serialize(), "cancelled": True, "restoredCount": 0})
+                            return
+                        chosen_dir = os.path.abspath(picked)
+
+                    if chosen_dir and not os.path.isdir(chosen_dir):
+                        os.makedirs(chosen_dir, exist_ok=True)
+
+                    restored_paths: List[str] = []
+                    errors: List[str] = []
+                    for d in targets:
+                        src_trash = d.file_path or ""
+                        if not src_trash:
+                            continue
+                        if chosen_dir:
+                            dst_dir = chosen_dir
+                            base_name = d.display_name or os.path.basename(src_trash)
+                        else:
+                            orig_full = str(d.external_id or "")
+                            dst_dir = os.path.dirname(orig_full) or os.path.expanduser("~/Pictures")
+                            base_name = os.path.basename(orig_full) or d.display_name or os.path.basename(src_trash)
+                        os.makedirs(dst_dir, exist_ok=True)
+                        dst_path = _unique_dest_path(dst_dir, base_name)
+                        try:
+                            moved = False
+                            if sys.platform == "darwin":
+                                moved = _mac_restore_from_trash(src_trash, dst_path)
+                            if not moved:
+                                shutil.move(src_trash, dst_path)
+                            meta_f = meta_snapshot.get(d.doc_id)
+                            if meta_f and os.path.isfile(meta_f):
+                                try:
+                                    os.remove(meta_f)
+                                except OSError:
+                                    pass
+                            _forget_trash_origin(src_trash)
+                            restored_paths.append(os.path.abspath(dst_path))
+                        except OSError as exc:
+                            errors.append(f"{d.display_name}: {exc}")
+
+                    studio.browse_folder(TRASH_VIRTUAL_PATH)
+                    if restored_paths:
+                        if len(restored_paths) == 1:
+                            folder_lbl = os.path.basename(os.path.dirname(restored_paths[0])) or os.path.dirname(restored_paths[0])
+                            msg = f"Đã khôi phục '{os.path.basename(restored_paths[0])}' về '{folder_lbl}'."
+                        else:
+                            msg = f"Đã khôi phục {len(restored_paths)} ảnh từ Thùng rác."
+                    elif errors:
+                        msg = f"Không thể khôi phục: {errors[0]}"
+                    else:
+                        msg = "Không có ảnh nào được khôi phục."
+                    self._send_json({
+                        **studio.serialize(msg),
+                        "restoredCount": len(restored_paths),
+                        "restoredPaths": restored_paths,
+                        "errors": errors,
+                        "cancelled": False,
+                    })
+                    return
+
+                if path == "/api/fs/trash/purge":
+                    ids_set = {str(i) for i in (payload.get("ids") or [])}
+                    empty_all = bool(payload.get("emptyAll", False))
+                    with studio.lock:
+                        if empty_all:
+                            targets = [d for d in studio.documents if d.source == "trash"]
+                        elif ids_set:
+                            targets = [d for d in studio.documents if d.doc_id in ids_set and d.source == "trash"]
+                        else:
+                            cur = studio.current_doc()
+                            targets = [cur] if (cur is not None and cur.source == "trash") else []
+                        meta_snapshot = dict(studio._trash_meta_by_doc_id)
+
+                    if not targets:
+                        self._send_json({"error": "Thùng rác không có ảnh nào để xóa vĩnh viễn."}, status=400)
+                        return
+
+                    purged = 0
+                    errors: List[str] = []
+                    for d in targets:
+                        src_trash = d.file_path or ""
+                        if not src_trash:
+                            continue
+                        try:
+                            removed = False
+                            if sys.platform == "darwin":
+                                removed = _mac_remove_from_trash(src_trash)
+                            if not removed and os.path.exists(src_trash):
+                                os.remove(src_trash)
+                            meta_f = meta_snapshot.get(d.doc_id)
+                            if meta_f and os.path.isfile(meta_f):
+                                try:
+                                    os.remove(meta_f)
+                                except OSError:
+                                    pass
+                            _forget_trash_origin(src_trash)
+                            purged += 1
+                        except OSError as exc:
+                            errors.append(f"{d.display_name}: {exc}")
+
+                    studio.browse_folder(TRASH_VIRTUAL_PATH)
+                    msg = (
+                        f"Đã xóa vĩnh viễn {purged} ảnh khỏi Thùng rác."
+                        if purged > 0
+                        else (f"Lỗi xóa vĩnh viễn: {errors[0]}" if errors else "Không có ảnh nào bị xóa.")
+                    )
+                    self._send_json({
+                        **studio.serialize(msg),
+                        "purgedCount": purged,
+                        "errors": errors,
+                    })
                     return
 
                 if path == "/api/fs/mkdir":
                     raw_parent = str(payload.get("parentPath") or studio.current_folder or "").strip()
                     raw_name = str(payload.get("name") or "").strip()
-                    if not raw_parent:
+                    if not raw_parent or _is_trash_path(raw_parent):
                         self._send_json({"error": "Không thể tạo thư mục ở vị trí này. Hãy chọn một thư mục trên máy tính."}, status=400)
                         return
                     abs_parent = os.path.abspath(os.path.expanduser(raw_parent))
@@ -3344,7 +4394,7 @@ def create_server(
                         self._send_json({"error": "Tùy chọn xử lý trùng lặp không hợp lệ."}, status=400)
                         return
                     raw_dest = str(payload.get("destDir") or studio.current_folder or "").strip()
-                    if not raw_dest:
+                    if not raw_dest or _is_trash_path(raw_dest):
                         self._send_json({"error": "Hãy chọn một thư mục trên máy tính để dán ảnh."}, status=400)
                         return
                     abs_dest = os.path.abspath(os.path.expanduser(raw_dest))
@@ -3404,6 +4454,8 @@ def create_server(
                     skipped = 0
                     errors: List[str] = []
                     affected_src_dirs: set[str] = set()
+                    undo_steps: List[Dict[str, Any]] = []
+                    affected_dirs_raw: List[str] = [abs_dest]
 
                     for raw_src in raw_sources:
                         if not raw_src:
@@ -3437,32 +4489,37 @@ def create_server(
                                     if same_entity:
                                         skipped += 1
                                         continue
-                                    _merge_directory(abs_src, cand, mode)
+                                    _merge_directory(abs_src, cand, mode, log_steps=undo_steps)
                                     if mode == "cut":
                                         studio.update_folder_path_references(abs_src, os.path.abspath(cand))
+                                        undo_steps.append({"kind": "remap_ref", "src": abs_src, "dst": os.path.abspath(cand)})
                                         affected_src_dirs.add(os.path.normcase(src_dir))
+                                        affected_dirs_raw.append(src_dir)
+                                    affected_dirs_raw.append(os.path.abspath(cand))
                                     pasted_paths.append(os.path.abspath(cand))
                                     pasted_folders += 1
                                     merged_folders += 1
                                     continue
+                                backup_path = ""
                                 if exists_at_dest and conflict_policy == "overwrite":
                                     if same_entity:
                                         skipped += 1
                                         continue
-                                    if os.path.isdir(cand):
-                                        shutil.rmtree(cand)
-                                    else:
-                                        os.remove(cand)
+                                    backup_path = studio.stash_overwrite_backup(cand)
                                     target_dir = cand
                                 else:
                                     target_dir = _unique_dest_dir_path(abs_dest, base_name) if exists_at_dest else cand
+                                target_abs = os.path.abspath(target_dir)
                                 if mode == "cut":
-                                    shutil.move(abs_src, target_dir)
-                                    studio.update_folder_path_references(abs_src, os.path.abspath(target_dir))
+                                    shutil.move(abs_src, target_abs)
+                                    studio.update_folder_path_references(abs_src, target_abs)
                                     affected_src_dirs.add(os.path.normcase(src_dir))
+                                    affected_dirs_raw.append(src_dir)
+                                    undo_steps.append({"kind": "move_dir", "src": abs_src, "dst": target_abs, "backup": backup_path})
                                 else:
-                                    shutil.copytree(abs_src, target_dir)
-                                pasted_paths.append(os.path.abspath(target_dir))
+                                    shutil.copytree(abs_src, target_abs)
+                                    undo_steps.append({"kind": "copy_dir", "src": abs_src, "dst": target_abs, "backup": backup_path})
+                                pasted_paths.append(target_abs)
                                 pasted_folders += 1
                             except OSError as exc:
                                 errors.append(f"{base_name}: {exc}")
@@ -3485,26 +4542,41 @@ def create_server(
                             if exists_at_dest and conflict_policy == "skip":
                                 skipped += 1
                                 continue
+                            backup_path = ""
                             if exists_at_dest and conflict_policy == "overwrite":
                                 if same_entity:
                                     skipped += 1
                                     continue
-                                if os.path.isdir(cand):
-                                    shutil.rmtree(cand)
-                                elif os.path.exists(cand):
-                                    os.remove(cand)
+                                backup_path = studio.stash_overwrite_backup(cand)
                                 dst = cand
                             else:
                                 dst = _unique_dest_path(abs_dest, base_name) if exists_at_dest else cand
+                            dst_abs = os.path.abspath(dst)
                             if mode == "cut":
-                                shutil.move(abs_src, dst)
+                                shutil.move(abs_src, dst_abs)
                                 affected_src_dirs.add(os.path.normcase(src_dir))
+                                affected_dirs_raw.append(src_dir)
+                                undo_steps.append({"kind": "move_file", "src": abs_src, "dst": dst_abs, "backup": backup_path})
                             else:
-                                shutil.copy2(abs_src, dst)
-                            pasted_paths.append(os.path.abspath(dst))
+                                shutil.copy2(abs_src, dst_abs)
+                                undo_steps.append({"kind": "copy_file", "src": abs_src, "dst": dst_abs, "backup": backup_path})
+                            pasted_paths.append(dst_abs)
                             pasted_files += 1
                         except OSError as exc:
                             errors.append(f"{base_name}: {exc}")
+
+                    dest_name = os.path.basename(abs_dest) or abs_dest
+                    verb = "di chuyển" if mode == "cut" else "sao chép"
+                    if undo_steps:
+                        if merged_folders > 0 and pasted_folders == merged_folders and pasted_files == 0:
+                            batch_label = f"Trộn {merged_folders} thư mục vào '{dest_name}'"
+                        elif pasted_folders > 0 and pasted_files == 0:
+                            batch_label = f"{verb.capitalize()} {len(pasted_paths)} thư mục vào '{dest_name}'"
+                        elif pasted_files > 0 and pasted_folders == 0:
+                            batch_label = f"{verb.capitalize()} {len(pasted_paths)} ảnh vào '{dest_name}'"
+                        else:
+                            batch_label = f"{verb.capitalize()} {len(pasted_paths)} mục vào '{dest_name}'"
+                        studio.record_fs_batch(batch_label, undo_steps, affected_dirs_raw)
 
                     # Làm mới danh sách ảnh nếu thư mục đang duyệt bị thay đổi
                     cur_norm = (
@@ -3515,8 +4587,6 @@ def create_server(
                     if cur_norm and (cur_norm == os.path.normcase(abs_dest) or cur_norm in affected_src_dirs):
                         studio.browse_folder(studio.current_folder)
 
-                    dest_name = os.path.basename(abs_dest) or abs_dest
-                    verb = "di chuyển" if mode == "cut" else "sao chép"
                     if pasted_paths:
                         if merged_folders > 0 and pasted_folders == merged_folders and pasted_files == 0:
                             msg = f"Đã trộn {merged_folders} thư mục vào '{dest_name}'."
@@ -3552,6 +4622,20 @@ def create_server(
                         "mergedFolders": merged_folders,
                         "skippedCount": skipped,
                         "errors": errors,
+                        "favorites": studio.get_favorites_list(),
+                        "folderColors": colors_copy,
+                    })
+                    return
+
+                if path in ("/api/fs/undo", "/api/fs/redo"):
+                    is_undo = path == "/api/fs/undo"
+                    ok, msg, errs = studio.undo_fs_batch() if is_undo else studio.redo_fs_batch()
+                    with studio.lock:
+                        colors_copy = dict(studio.folder_colors)
+                    self._send_json({
+                        **studio.serialize(msg),
+                        "ok": ok,
+                        "errors": errs,
                         "favorites": studio.get_favorites_list(),
                         "folderColors": colors_copy,
                     })

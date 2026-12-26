@@ -4,7 +4,7 @@
 
 ## Tính năng nổi bật
 
-1. **Tự động Crop mép & 4 góc tài liệu chuẩn Google Photos (Android)**
+1. **Tự động Crop mép & 4 góc tài liệu**
    - **Tự động nhận diện 4 góc ngay khi mở ảnh**: Kết hợp 4 thuật toán offline (xóa chữ nội bộ + biên đa kênh LAB/HSV, GrabCut phân tách tiền cảnh khỏi bàn gỗ/bàn sáng/lộn xộn, giao điểm 4 cạnh Hough Lines, và quét viền phẳng) rồi chấm điểm độ bám cạnh & tương phản để bắt chính xác mép tờ tài liệu.
    - **Trình chỉnh 4 góc có kính lúp phóng to 2.5×** (*Chỉnh 4 góc*): Hiển thị ảnh gốc với 4 chấm kéo góc + 4 điểm kéo cạnh + **kính lúp phóng đại ngay phía trên con trỏ** giống Google Photos Android, nhấn `Enter` để nắn phẳng phối cảnh sắc nét.
    - Luôn giữ nguyên ảnh gốc trong lịch sử để Hoàn tác (`⌘Z`/`Ctrl+Z`) hoặc xem so sánh (`Gốc`) bất cứ lúc nào.

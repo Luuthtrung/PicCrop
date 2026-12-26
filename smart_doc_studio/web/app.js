@@ -12,6 +12,7 @@
     dropover: { items: [], selectedPaths: new Set(), lastSelectedIdx: -1, expanded: false, pinned: false },
     folderSidebarCollapsed: false,
     fileClipboard: { mode: null, kind: null, paths: [], names: [] }, // mode: "copy" | "cut" | null
+    fsHistory: { canUndo: false, canRedo: false, undoLabel: "", redoLabel: "", undoSeq: 0, redoSeq: 0, imgUndoSeq: 0, imgRedoSeq: 0 },
     fsSearch: { query: "", loading: false, folders: [], files: [], reqSeq: 0 },
     documents: [],
     selectedIndex: -1,
@@ -104,6 +105,9 @@
     gridZoomPill: $("gridZoomPill"),
     btnGridZoomOut: $("btnGridZoomOut"),
     btnGridZoomIn: $("btnGridZoomIn"),
+    trashActionsPill: $("trashActionsPill"),
+    btnTrashRestore: $("btnTrashRestore"),
+    btnTrashPurge: $("btnTrashPurge"),
     topbarSearchWrap: $("topbarSearchWrap"),
     fsSearchInput: $("fsSearchInput"),
     btnClearFsSearch: $("btnClearFsSearch"),
@@ -378,6 +382,44 @@
     const multiTarget =
       state.viewMode === "grid" && state.checkedIds.size > 1 && state.checkedIds.has(doc.id);
 
+    if (isTrashViewActive() || doc.source === "trash") {
+      const targetDocs = multiTarget
+        ? state.documents.filter((d) => state.checkedIds.has(d.id))
+        : [doc];
+      const origDirName =
+        !multiTarget && doc.externalId
+          ? (doc.externalId.replace(/[\\/][^\\/]+$/, "").split(/[\\/]/).filter(Boolean).pop() || "")
+          : "";
+      const restoreLabel = origDirName
+        ? `Khôi phục về "${origDirName}"`
+        : "Khôi phục về vị trí cũ";
+      const trashItems = [
+        {
+          label: restoreLabel,
+          action: () => restoreTrashDocs(targetDocs, { chooseDest: false }),
+        },
+        {
+          label: "Khôi phục vào thư mục khác…",
+          action: () => restoreTrashDocs(targetDocs, { chooseDest: true }),
+        },
+        { sep: true },
+        {
+          label: "Copy",
+          shortcut: state.platform === "darwin" ? "⌘C" : "Ctrl+C",
+          action: () => copyOrCutSelectedImages("copy"),
+        },
+        { sep: true },
+        {
+          label: "Xóa vĩnh viễn…",
+          shortcut: "Del",
+          danger: true,
+          action: () => purgeTrashDocs(targetDocs, { emptyAll: false }),
+        },
+      ];
+      showPopupContextMenu(clientX, clientY, trashItems);
+      return;
+    }
+
     const items = [
       {
         label: "Crop ảnh tự động",
@@ -439,6 +481,18 @@
                 shareSelectedImages(null, targetDocs, { x: clientX, y: clientY });
               },
             },
+            {
+              label: "Print",
+              shortcut: state.platform === "darwin" ? "⌘P" : "Ctrl+P",
+              action: () => {
+                const targetDocs = multiTarget
+                  ? state.documents.filter((d) => state.checkedIds.has(d.id))
+                  : [doc];
+                state.checkedIds = new Set(targetDocs.map((d) => d.id));
+                state.pdfEmptyExplicit = false;
+                switchMode("pdf");
+              },
+            },
             { sep: true },
             {
               label: "Copy",
@@ -459,6 +513,18 @@
                   ? state.documents.filter((d) => state.checkedIds.has(d.id))
                   : [doc];
                 shareSelectedImages(null, targetDocs, { x: clientX, y: clientY });
+              },
+            },
+            {
+              label: "Print",
+              shortcut: state.platform === "darwin" ? "⌘P" : "Ctrl+P",
+              action: () => {
+                const targetDocs = multiTarget
+                  ? state.documents.filter((d) => state.checkedIds.has(d.id))
+                  : [doc];
+                state.checkedIds = new Set(targetDocs.map((d) => d.id));
+                state.pdfEmptyExplicit = false;
+                switchMode("pdf");
               },
             },
           ]),
@@ -791,6 +857,9 @@
       el.rngTolerance.value = data.settings.cropTolerance;
       el.valTolerance.textContent = data.settings.cropTolerance;
     }
+    if (data.fsHistory) {
+      state.fsHistory = data.fsHistory;
+    }
     if (showMessage && data.message) {
       showToast(data.message);
     }
@@ -864,20 +933,93 @@
     }
   }
 
-  function renderAll() {
+  function getUndoRedoPlan() {
     const doc = currentDoc();
-    const hasDoc = !!doc;
-    const hasAny = state.documents.length > 0;
-    const pdfTargets = getPdfTargetDocs();
-
     const gridCheckedDocs =
       state.viewMode === "grid" && state.checkedIds.size > 0
         ? state.documents.filter((d) => state.checkedIds.has(d.id))
         : doc
           ? [doc]
           : [];
-    el.btnUndo.disabled = !gridCheckedDocs.some((d) => d.canUndo);
-    el.btnRedo.disabled = !gridCheckedDocs.some((d) => d.canRedo);
+    const canImgUndo = gridCheckedDocs.some((d) => d.canUndo);
+    const canImgRedo = gridCheckedDocs.some((d) => d.canRedo);
+    const fh = state.fsHistory || {};
+    const canFsUndo = !!fh.canUndo;
+    const canFsRedo = !!fh.canRedo;
+    const undoKind = !canImgUndo && !canFsUndo
+      ? null
+      : canFsUndo && (!canImgUndo || (fh.undoSeq || 0) >= (fh.imgUndoSeq || 0))
+        ? "fs"
+        : "img";
+    const redoKind = !canImgRedo && !canFsRedo
+      ? null
+      : canFsRedo && (!canImgRedo || (fh.redoSeq || 0) >= (fh.imgRedoSeq || 0))
+        ? "fs"
+        : "img";
+    return { undoKind, redoKind, undoLabel: fh.undoLabel || "", redoLabel: fh.redoLabel || "" };
+  }
+
+  async function runFsUndoRedo(isUndo) {
+    try {
+      const data = await api(
+        isUndo ? "/api/fs/undo" : "/api/fs/redo",
+        {},
+        isUndo ? "Đang hoàn tác thao tác file…" : "Đang làm lại thao tác file…"
+      );
+      if (data.favorites) ftState.favorites = data.favorites;
+      if (data.folderColors) {
+        const nextMap = {};
+        Object.entries(data.folderColors).forEach(([k, v]) => {
+          nextMap[normFolderPathKey(k)] = v;
+        });
+        ftState.folderColors = nextMap;
+      }
+      ftState.childrenCache.clear();
+      applyServerState(data, true);
+      renderFolderTree();
+      renderFolderBreadcrumb();
+    } catch (err) {
+      showToast(err.message || (isUndo ? "Không thể hoàn tác thao tác file." : "Không thể làm lại thao tác file."));
+    }
+  }
+
+  async function handleUndoAction() {
+    const plan = getUndoRedoPlan();
+    if (!plan.undoKind) return;
+    if (plan.undoKind === "fs") {
+      await runFsUndoRedo(true);
+    } else {
+      await runEdit("undo");
+    }
+  }
+
+  async function handleRedoAction() {
+    const plan = getUndoRedoPlan();
+    if (!plan.redoKind) return;
+    if (plan.redoKind === "fs") {
+      await runFsUndoRedo(false);
+    } else {
+      await runEdit("redo");
+    }
+  }
+
+  function renderAll() {
+    const doc = currentDoc();
+    const hasDoc = !!doc;
+    const hasAny = state.documents.length > 0;
+    const pdfTargets = getPdfTargetDocs();
+
+    const urPlan = getUndoRedoPlan();
+    el.btnUndo.disabled = !urPlan.undoKind;
+    el.btnRedo.disabled = !urPlan.redoKind;
+    el.btnUndo.title =
+      urPlan.undoKind === "fs" && urPlan.undoLabel
+        ? `Hoàn tác: ${urPlan.undoLabel} (⌘Z / Ctrl+Z)`
+        : "Hoàn tác (⌘Z / Ctrl+Z)";
+    el.btnRedo.title =
+      urPlan.redoKind === "fs" && urPlan.redoLabel
+        ? `Làm lại: ${urPlan.redoLabel} (⇧⌘Z / Ctrl+Y)`
+        : "Làm lại (⇧⌘Z / Ctrl+Y)";
     if (el.btnShareTopbar) {
       el.btnShareTopbar.disabled = getSaveTargetDocs().length === 0;
     }
@@ -1036,6 +1178,10 @@
       }
     }
     if (!targets.length) return;
+    if (isTrashViewActive() || targets.every((d) => d.source === "trash")) {
+      await purgeTrashDocs(targets, { emptyAll: false });
+      return;
+    }
 
     const withDisk = targets.filter((d) => !!d.filePath);
     const title = targets.length > 1 ? `Chuyển ${targets.length} file vào Thùng rác?` : "Chuyển file vào Thùng rác?";
@@ -1288,11 +1434,11 @@
         const r = thumbEl.getBoundingClientRect();
         if (r.width > 12 && r.height > 12) fromRect = r;
       }
-      // Lưu trạng thái bảng công cụ bên phải để tạm thu gọn rộng màn hình giống Apple Photos (nhấn nút Sửa để mở)
+      // Lưu trạng thái bảng công cụ ở lưới để khôi phục khi quay về, đồng thời luôn mở thanh công cụ bên phải khi xem hình đơn (vẫn có thể tắt thủ công)
       if (preSingleInspectorVisible === null) {
         preSingleInspectorVisible = !el.rightInspector.classList.contains("collapsed");
       }
-      applyInspectorVisibility(false);
+      applyInspectorVisibility(true);
     }
 
     state.viewMode = "single";
@@ -3146,9 +3292,20 @@
     }
 
     if (menuKey === "edit") {
+      const urPlan = getUndoRedoPlan();
       return [
-        { label: "Hoàn tác", shortcut: "Ctrl+Z", disabled: el.btnUndo.disabled, action: () => runEdit("undo") },
-        { label: "Làm lại", shortcut: "Ctrl+Y", disabled: el.btnRedo.disabled, action: () => runEdit("redo") },
+        {
+          label: urPlan.undoKind === "fs" && urPlan.undoLabel ? `Hoàn tác: ${urPlan.undoLabel}` : "Hoàn tác",
+          shortcut: "Ctrl+Z",
+          disabled: !urPlan.undoKind,
+          action: () => handleUndoAction(),
+        },
+        {
+          label: urPlan.redoKind === "fs" && urPlan.redoLabel ? `Làm lại: ${urPlan.redoLabel}` : "Làm lại",
+          shortcut: "Ctrl+Y",
+          disabled: !urPlan.redoKind,
+          action: () => handleRedoAction(),
+        },
         { sep: true },
         {
           label: "Copy",
@@ -3322,11 +3479,22 @@
   // Cây thư mục duyệt ảnh trực tiếp kiểu macOS Finder (Left Folder Tree)
   // ------------------------------------------------------------------
 
+  const TRASH_PATH = "trash://";
+
+  function isTrashPath(p) {
+    return String(p || "").trim().toLowerCase() === TRASH_PATH;
+  }
+
+  function isTrashViewActive() {
+    return isTrashPath(state.currentFolder);
+  }
+
   const ftState = {
     favorites: [],
     cloudDrives: [],
     volumes: [],
     networkDrives: [],
+    trash: { name: "Thùng rác", path: TRASH_PATH, icon: "trash", hasChildren: false },
     home: "",
     expanded: new Set(),
     childrenCache: new Map(), // path -> [{ name, path, hasChildren }]
@@ -3480,6 +3648,9 @@
     }
     if (kind === "home") {
       return '<svg class="ft-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+    }
+    if (kind === "trash") {
+      return '<svg class="ft-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
     }
     return '<svg class="ft-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
   }
@@ -3658,12 +3829,114 @@
     );
   }
 
+  async function restoreTrashDocs(docsOverride = null, { chooseDest = false, destDir = "" } = {}) {
+    hideContextMenu();
+    let targets = Array.isArray(docsOverride) ? docsOverride.filter(Boolean) : [];
+    if (!targets.length) {
+      if (state.viewMode === "single") {
+        const cur = currentDoc();
+        if (cur) targets = [cur];
+      } else if (state.checkedIds.size > 0) {
+        targets = state.documents.filter((d) => state.checkedIds.has(d.id));
+      } else {
+        const cur = currentDoc();
+        if (cur) targets = [cur];
+      }
+    }
+    targets = targets.filter((d) => d && d.source === "trash");
+    if (!targets.length) {
+      showToast("Hãy chọn ít nhất 1 ảnh trong Thùng rác để khôi phục.");
+      return;
+    }
+    try {
+      const data = await api(
+        "/api/fs/trash/restore",
+        { ids: targets.map((d) => d.id), chooseDest: !!chooseDest, destDir: destDir || "" },
+        "Đang khôi phục ảnh từ Thùng rác…"
+      );
+      if (data.cancelled) return;
+      state.checkedIds.clear();
+      if (data.documents && data.documents.length) {
+        const nextIdx = Math.max(0, Math.min(data.selectedIndex, data.documents.length - 1));
+        state.checkedIds.add(data.documents[nextIdx].id);
+        state.lastCheckedIdx = nextIdx;
+      }
+      applyServerState(data, true);
+      renderFolderTree();
+    } catch (err) {
+      showToast(err.message || "Không thể khôi phục ảnh từ Thùng rác.");
+    }
+  }
+
+  async function purgeTrashDocs(docsOverride = null, { emptyAll = false } = {}) {
+    hideContextMenu();
+    let targets = Array.isArray(docsOverride) ? docsOverride.filter(Boolean) : [];
+    if (!emptyAll && !targets.length) {
+      if (state.viewMode === "single") {
+        const cur = currentDoc();
+        if (cur) targets = [cur];
+      } else if (state.checkedIds.size > 0) {
+        targets = state.documents.filter((d) => state.checkedIds.has(d.id));
+      } else {
+        const cur = currentDoc();
+        if (cur) targets = [cur];
+      }
+    }
+    if (!emptyAll && !targets.length) {
+      showToast("Hãy chọn ảnh trong Thùng rác cần xóa vĩnh viễn.");
+      return;
+    }
+    const title = emptyAll
+      ? "Dọn sạch Thùng rác?"
+      : targets.length > 1
+        ? `Xóa vĩnh viễn ${targets.length} ảnh?`
+        : "Xóa vĩnh viễn ảnh này?";
+    const msg = emptyAll
+      ? "Toàn bộ ảnh trong Thùng rác sẽ bị xóa vĩnh viễn khỏi máy tính và không thể khôi phục. Tiếp tục?"
+      : targets.length === 1
+        ? `File "${targets[0].name}" sẽ bị xóa vĩnh viễn và không thể khôi phục. Tiếp tục?`
+        : `${targets.length} file ảnh đã chọn sẽ bị xóa vĩnh viễn và không thể khôi phục. Tiếp tục?`;
+    const ok = await showConfirmModal(title, msg, "Xóa vĩnh viễn", true);
+    if (!ok) return;
+    try {
+      const data = await api(
+        "/api/fs/trash/purge",
+        { ids: emptyAll ? [] : targets.map((d) => d.id), emptyAll: !!emptyAll },
+        "Đang xóa vĩnh viễn khỏi Thùng rác…"
+      );
+      state.checkedIds.clear();
+      if (data.documents && data.documents.length) {
+        const nextIdx = Math.max(0, Math.min(data.selectedIndex, data.documents.length - 1));
+        state.checkedIds.add(data.documents[nextIdx].id);
+        state.lastCheckedIdx = nextIdx;
+      }
+      applyServerState(data, true);
+      renderFolderTree();
+    } catch (err) {
+      showToast(err.message || "Không thể xóa vĩnh viễn ảnh trong Thùng rác.");
+    }
+  }
+
   async function dropInternalItemsIntoFolder(destDir, modifierOpts = false) {
     if (!activeDragItems || !activeDragItems.items.length || !destDir) return;
     const dragged = activeDragItems;
     const sources = dragged.items.map((it) => it.path).filter(Boolean);
     endInternalDrag();
     if (!sources.length) return;
+    if (isTrashPath(destDir)) {
+      const docSet = new Set(sources.map((p) => normFolderPathKey(p)));
+      const matched = state.documents.filter((d) => d.filePath && docSet.has(normFolderPathKey(d.filePath)));
+      if (matched.length) await deleteDocsFromComputer(matched);
+      return;
+    }
+    if (isTrashViewActive() && dragged.source === "grid") {
+      const docSet = new Set(sources.map((p) => normFolderPathKey(p)));
+      const matched = state.documents.filter((d) => d.filePath && docSet.has(normFolderPathKey(d.filePath)));
+      if (matched.length) {
+        await restoreTrashDocs(matched, { destDir });
+        return;
+      }
+    }
     // Từ kệ Dropover kéo vào thư mục: mặc định là COPY (giữ Shift nếu muốn di chuyển)
     // Từ lưới ảnh kéo vào thư mục: giữ nguyên di chuyển (giữ Option/Alt nếu muốn sao chép)
     let mode;
@@ -4196,11 +4469,11 @@
   }
 
   function isLocalFolderActive() {
-    return !!state.currentFolder;
+    return !!(state.currentFolder && !isTrashPath(state.currentFolder));
   }
 
   function canPasteIntoFolder(folderPath) {
-    return !!(folderPath && state.fileClipboard.paths.length > 0);
+    return !!(folderPath && !isTrashPath(folderPath) && state.fileClipboard.paths.length > 0);
   }
 
   function canPasteIntoCurrentFolder() {
@@ -5249,12 +5522,68 @@
     connRow.innerHTML = `<span class="ft-chevron leaf">▸</span>${ftIconSvg("network")}<span class="ft-label">Kết nối máy chủ…</span>`;
     connRow.onclick = () => openConnectNetworkModal();
     el.folderTreeBody.appendChild(connRow);
+
+    // 4. Thùng rác (luôn sẵn sàng để xem và khôi phục ảnh đã xóa)
+    const trashSep = document.createElement("div");
+    trashSep.className = "ft-trash-sep";
+    el.folderTreeBody.appendChild(trashSep);
+
+    const trashNode = ftState.trash || { name: "Thùng rác", path: TRASH_PATH, icon: "trash" };
+    const trashRow = document.createElement("div");
+    trashRow.className = "ft-row" + (isTrashViewActive() ? " active" : "");
+    trashRow.dataset.path = TRASH_PATH;
+    trashRow.style.paddingLeft = "6px";
+    trashRow.title = "Xem và khôi phục các file ảnh đã xóa trong Thùng rác";
+    trashRow.innerHTML = `<span class="ft-chevron leaf">▸</span>${ftIconSvg("trash")}<span class="ft-label">${escapeHtml(trashNode.name || "Thùng rác")}</span>`;
+    trashRow.addEventListener("click", () => {
+      activeNavPane = "tree";
+      browseFolderPath(TRASH_PATH);
+    });
+    trashRow.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      showPopupContextMenu(e.clientX, e.clientY, [
+        {
+          label: "Mở Thùng rác",
+          action: () => browseFolderPath(TRASH_PATH),
+        },
+        { sep: true },
+        {
+          label: "Dọn sạch Thùng rác…",
+          danger: true,
+          action: async () => {
+            if (!isTrashViewActive()) await browseFolderPath(TRASH_PATH, { force: true, silent: true });
+            await purgeTrashDocs(null, { emptyAll: true });
+          },
+        },
+      ]);
+    });
+    trashRow.addEventListener("dragover", (e) => {
+      if (!activeDragItems || !activeDragItems.items.length || isTrashViewActive()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      trashRow.classList.add("drag-target");
+    });
+    trashRow.addEventListener("dragleave", () => {
+      trashRow.classList.remove("drag-target");
+    });
+    trashRow.addEventListener("drop", (e) => {
+      trashRow.classList.remove("drag-target");
+      if (!activeDragItems || !activeDragItems.items.length || isTrashViewActive()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dropInternalItemsIntoFolder(TRASH_PATH, false);
+    });
+    el.folderTreeBody.appendChild(trashRow);
   }
 
   function renderFolderBreadcrumb() {
-    const folderTitle = state.currentFolder
-      ? state.currentFolder.split(/[\\/]/).filter(Boolean).pop() || state.currentFolder
-      : "PicCrop";
+    const inTrash = isTrashViewActive();
+    const folderTitle = inTrash
+      ? "Thùng rác"
+      : state.currentFolder
+        ? state.currentFolder.split(/[\\/]/).filter(Boolean).pop() || state.currentFolder
+        : "PicCrop";
     if (el.topbarFolderName) {
       el.topbarFolderName.textContent = folderTitle;
       el.topbarFolderName.title = folderTitle;
@@ -5274,6 +5603,14 @@
       }
     }
 
+    if (el.trashActionsPill) {
+      const showTrashBar = inTrash && state.mode === "edit" && !state.quadCrop.active;
+      el.trashActionsPill.classList.toggle("hidden", !showTrashBar);
+      const hasTrashSelection = state.documents.length > 0 && (state.viewMode === "single" || state.checkedIds.size > 0 || currentDoc());
+      if (el.btnTrashRestore) el.btnTrashRestore.disabled = !hasTrashSelection;
+      if (el.btnTrashPurge) el.btnTrashPurge.disabled = !hasTrashSelection;
+    }
+
     if (el.gridZoomPill) {
       const showZoom =
         state.mode === "edit" &&
@@ -5286,7 +5623,7 @@
     }
 
     if (el.btnSetDefaultFolder) {
-      const hasFolder = !!state.currentFolder;
+      const hasFolder = !!state.currentFolder && !inTrash;
       const isDef = hasFolder && isDefaultStartupFolder(state.currentFolder);
       el.btnSetDefaultFolder.disabled = !hasFolder;
       el.btnSetDefaultFolder.classList.toggle("star-active", isDef);
@@ -5574,7 +5911,10 @@
         state.lastCheckedIdx = 0;
       }
       try {
-        localStorage.setItem("piccrop_last_folder", data.currentFolder || folderPath);
+        const nextPath = data.currentFolder || folderPath;
+        if (nextPath && !isTrashPath(nextPath)) {
+          localStorage.setItem("piccrop_last_folder", nextPath);
+        }
       } catch {}
       applyServerState(data, !silent);
       renderFolderTree();
@@ -5590,6 +5930,7 @@
       ftState.cloudDrives = roots.cloudDrives || [];
       ftState.volumes = roots.volumes || [];
       ftState.networkDrives = roots.networkDrives || [];
+      if (roots.trash) ftState.trash = roots.trash;
       ftState.home = roots.home || "";
       if (roots.folderColors && typeof roots.folderColors === "object") {
         const nextMap = {};
@@ -5640,6 +5981,12 @@
     }
     if (el.btnGridZoomOut) {
       el.btnGridZoomOut.onclick = () => setGridTileSize(state.gridTileSize - 32);
+    }
+    if (el.btnTrashRestore) {
+      el.btnTrashRestore.onclick = () => restoreTrashDocs(null, { chooseDest: false });
+    }
+    if (el.btnTrashPurge) {
+      el.btnTrashPurge.onclick = () => purgeTrashDocs(null, { emptyAll: false });
     }
     if (el.btnGridZoomIn) {
       el.btnGridZoomIn.onclick = () => setGridTileSize(state.gridTileSize + 32);
@@ -5946,8 +6293,8 @@
       btn.onclick = () => switchMode(btn.dataset.mode);
     });
 
-    el.btnUndo.onclick = () => runEdit("undo");
-    el.btnRedo.onclick = () => runEdit("redo");
+    el.btnUndo.onclick = () => handleUndoAction();
+    el.btnRedo.onclick = () => handleRedoAction();
     el.btnSave.onclick = handleSaveOverwrite;
     el.btnSaveAs.onclick = handleSaveAs;
     el.btnExportPdf.onclick = openPrintToModal;
@@ -6254,15 +6601,15 @@
       } else if (mod && keyLow === "s") {
         e.preventDefault();
         if (getSaveTargetDocs().length) handleSaveOverwrite();
-      } else if (mod && e.shiftKey && keyLow === "z") {
+      } else if (mod && e.shiftKey && keyLow === "z" && !inInput) {
         e.preventDefault();
-        if (!el.btnRedo.disabled) runEdit("redo");
-      } else if (mod && keyLow === "z") {
+        if (!el.btnRedo.disabled) handleRedoAction();
+      } else if (mod && keyLow === "z" && !inInput) {
         e.preventDefault();
-        if (!el.btnUndo.disabled) runEdit("undo");
-      } else if (mod && keyLow === "y") {
+        if (!el.btnUndo.disabled) handleUndoAction();
+      } else if (mod && keyLow === "y" && !inInput) {
         e.preventDefault();
-        if (!el.btnRedo.disabled) runEdit("redo");
+        if (!el.btnRedo.disabled) handleRedoAction();
       } else if (mod && keyLow === "t" && !inInput && !state.quadCrop.active && state.mode === "edit" && state.documents.length) {
         e.preventDefault();
         el.btnAutoCropSmart.click();

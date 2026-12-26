@@ -299,7 +299,60 @@ class TestImageProcessor(unittest.TestCase):
             out = apply_document_mode(doc, mode=mode)
             self.assertEqual(out.size, doc.size)
         bw = apply_document_mode(doc, mode="bw")
-        self.assertTrue(set(np.unique(np.array(bw)).tolist()).issubset({0, 255}))
+        bw_arr = np.array(bw)
+        # B&W chất lượng cao (Sauvola + khử răng cưa viền chữ): nền trắng tinh (255), mực đen sâu (0)
+        self.assertEqual(int(bw_arr.min()), 0)
+        self.assertEqual(int(bw_arr.max()), 255)
+        pure_ratio = float(((bw_arr == 0) | (bw_arr == 255)).mean())
+        self.assertGreater(pure_ratio, 0.85)
+
+        # Kiểm thử thực chiến CamScanner/Notes: bóng đổ chéo nặng + đèn vàng + con dấu đỏ + chữ ký xanh + khối đen đặc
+        h_s, w_s = 600, 460
+        yy, xx = np.mgrid[0:h_s, 0:w_s].astype(np.float32)
+        shadow = 1.0 - 0.55 * (0.6 * (xx / w_s) + 0.4 * (yy / h_s))  # giảm sáng mạnh xuống ~45% ở góc dưới phải
+        paper = np.zeros((h_s, w_s, 3), dtype=np.float32)
+        paper[:, :, 0] = 242.0 * shadow  # R ấm đèn vàng
+        paper[:, :, 1] = 228.0 * shadow  # G
+        paper[:, :, 2] = 196.0 * shadow  # B thấp hơn (ám vàng mạnh)
+        # Thêm nhiễu hạt cảm biến nhẹ
+        rng = np.random.default_rng(42)
+        paper = np.clip(paper + rng.normal(0, 3.0, paper.shape), 0, 255)
+        # Chữ đen trong cả vùng sáng và vùng bóng tối
+        paper[80:92, 60:380] *= 0.18
+        paper[470:482, 60:380] *= 0.18
+        # Con dấu đỏ ở góc dưới phải (trong vùng bóng tối!)
+        cy, cx = 360, 320
+        ring = ((yy - cy) ** 2 + (xx - cx) ** 2)
+        stamp_mask = (ring <= 42 ** 2) & (ring >= 26 ** 2)
+        paper[stamp_mask, 0] = 205.0 * shadow[stamp_mask]
+        paper[stamp_mask, 1] = 35.0 * shadow[stamp_mask]
+        paper[stamp_mask, 2] = 35.0 * shadow[stamp_mask]
+        # Khối logo đen đặc
+        paper[180:250, 60:130] *= 0.12
+        stress_img = Image.fromarray(paper.astype(np.uint8), mode="RGB")
+
+        mc = np.array(apply_document_mode(stress_img, mode="magic_color"))
+        # Nền giấy cả góc sáng (trên trái) lẫn góc bóng nặng (dưới phải) đều phải trắng đều >= 245 và hết ám vàng
+        tl_bg = mc[15:45, 15:45].mean(axis=(0, 1))
+        br_bg = mc[540:575, 400:440].mean(axis=(0, 1))
+        self.assertGreater(float(tl_bg.min()), 245.0)
+        self.assertGreater(float(br_bg.min()), 242.0)
+        self.assertLess(abs(float(br_bg[0]) - float(br_bg[2])), 8.0)
+        # Con dấu đỏ phải giữ được sắc đỏ rõ rệt (R vượt trội so với G/B)
+        stamp_rgb = mc[stamp_mask].mean(axis=0)
+        self.assertGreater(float(stamp_rgb[0]) - float(stamp_rgb[1]), 80.0)
+        # Chữ trong vùng bóng tối phải đen sắc nét (< 80)
+        self.assertLess(float(mc[473:479, 80:360].mean()), 80.0)
+
+        gs = np.array(apply_document_mode(stress_img, mode="grayscale"))
+        self.assertGreater(float(gs[540:575, 400:440].mean()), 242.0)
+        self.assertLess(float(gs[stamp_mask].mean()), 145.0)  # Con dấu đỏ vẫn rõ nét ở chế độ Xám sạch
+
+        bw_s = np.array(apply_document_mode(stress_img, mode="bw"))
+        self.assertGreater(float(bw_s[540:575, 400:440].mean()), 252.0)  # Vùng giấy trống sạch bóng không đốm đen
+        self.assertLess(float(bw_s[473:479, 80:360].mean()), 45.0)  # Chữ trong bóng tối đen đậm
+        self.assertLess(float(bw_s[195:235, 75:115].mean()), 40.0)  # Khối logo đen đặc không bị rỗng ruột
+        self.assertLess(float(bw_s[stamp_mask].mean()), 120.0)  # Con dấu đỏ vẫn hiện rõ ở chế độ Đen trắng
 
         with tempfile.TemporaryDirectory() as tmpdir:
             for ext in (".png", ".jpg", ".jfif", ".webp", ".bmp", ".tiff", ".gif", ".jp2", ".tga", ".ppm"):
@@ -591,17 +644,67 @@ class TestOfflineDesktopServerAPI(unittest.TestCase):
             os.makedirs(mock_trash_dir, exist_ok=True)
             trashed_paths = []
 
-            def _fake_trash(p: str) -> None:
+            def _fake_trash(p: str) -> str:
                 trashed_paths.append(p)
-                _shutil.move(p, os.path.join(mock_trash_dir, os.path.basename(p)))
+                dst_t = os.path.join(mock_trash_dir, os.path.basename(p))
+                _shutil.move(p, dst_t)
+                return dst_t
 
             with _mock.patch.object(_srv_mod, "move_to_trash", side_effect=_fake_trash):
                 st_disk_del = self._post_json("/api/delete-files", {"ids": [ids[2]]})
-            self.assertEqual(st_disk_del["deletedFromDisk"], 1)
-            self.assertEqual(len(st_disk_del["documents"]), 0)
-            self.assertFalse(os.path.exists(os.path.join(folder, "c.png")))
-            self.assertEqual(len(trashed_paths), 1)
-            self.assertTrue(os.path.isfile(os.path.join(mock_trash_dir, "c.png")))
+                self.assertEqual(st_disk_del["deletedFromDisk"], 1)
+                self.assertEqual(len(st_disk_del["documents"]), 0)
+                self.assertFalse(os.path.exists(os.path.join(folder, "c.png")))
+                self.assertEqual(len(trashed_paths), 1)
+                self.assertTrue(os.path.isfile(os.path.join(mock_trash_dir, "c.png")))
+                self.assertTrue(st_disk_del["fsHistory"]["canUndo"])
+
+                # Kiểm tra Undo xóa file -> khôi phục từ Thùng rác về đúng vị trí cũ & hiện lại trong danh sách
+                st_undo_del = self._post_json("/api/fs/undo", {})
+                self.assertTrue(st_undo_del["ok"])
+                self.assertTrue(os.path.isfile(os.path.join(folder, "c.png")))
+                self.assertFalse(os.path.exists(os.path.join(mock_trash_dir, "c.png")))
+                self.assertEqual(len(st_undo_del["documents"]), 1)
+                self.assertTrue(st_undo_del["fsHistory"]["canRedo"])
+
+                # Kiểm tra Redo xóa file -> chuyển lại vào Thùng rác
+                st_redo_del = self._post_json("/api/fs/redo", {})
+                self.assertTrue(st_redo_del["ok"])
+                self.assertFalse(os.path.exists(os.path.join(folder, "c.png")))
+                self.assertTrue(os.path.isfile(os.path.join(mock_trash_dir, "c.png")))
+                self.assertEqual(len(st_redo_del["documents"]), 0)
+
+                # Kiểm tra duyệt thư mục Thùng rác (trash://), khôi phục về vị trí cũ & xóa vĩnh viễn
+                mock_trash_idx = os.path.join(tmpdir, "trash_index.json")
+                with (
+                    _mock.patch.object(_srv_mod, "_macos_trash_dir", return_value=mock_trash_dir),
+                    _mock.patch.object(_srv_mod, "_trash_index_path", return_value=mock_trash_idx),
+                    _mock.patch.object(_srv_mod, "_mac_restore_from_trash", side_effect=lambda s, d: (_shutil.move(s, d), True)[1]),
+                    _mock.patch.object(_srv_mod, "_mac_remove_from_trash", side_effect=lambda s: (os.remove(s), True)[1]),
+                ):
+                    _srv_mod._record_trash_origin(os.path.join(mock_trash_dir, "c.png"), os.path.join(folder, "c.png"))
+                    tr_view = self._post_json("/api/fs/browse", {"path": "trash://"})
+                    self.assertEqual(tr_view["currentFolder"], "trash://")
+                    self.assertEqual(len(tr_view["documents"]), 1)
+                    self.assertEqual(tr_view["documents"][0]["source"], "trash")
+                    self.assertEqual(tr_view["documents"][0]["externalId"], os.path.abspath(os.path.join(folder, "c.png")))
+
+                    # Khôi phục trực tiếp từ Thùng rác về đúng thư mục gốc
+                    tr_rest = self._post_json("/api/fs/trash/restore", {"ids": [tr_view["documents"][0]["id"]]})
+                    self.assertEqual(tr_rest["restoredCount"], 1)
+                    self.assertTrue(os.path.isfile(os.path.join(folder, "c.png")))
+                    self.assertFalse(os.path.exists(os.path.join(mock_trash_dir, "c.png")))
+                    self.assertEqual(len(tr_rest["documents"]), 0)
+
+                    # Đưa 1 file vào Thùng rác rồi kiểm tra Xóa vĩnh viễn (/api/fs/trash/purge)
+                    purge_f = os.path.join(mock_trash_dir, "purge_me.png")
+                    _make_sample_document_image(80, 80).save(purge_f)
+                    tr_view2 = self._post_json("/api/fs/browse", {"path": "trash://"})
+                    self.assertEqual(len(tr_view2["documents"]), 1)
+                    tr_purged = self._post_json("/api/fs/trash/purge", {"ids": [tr_view2["documents"][0]["id"]]})
+                    self.assertEqual(tr_purged["purgedCount"], 1)
+                    self.assertFalse(os.path.exists(purge_f))
+                    self.assertEqual(len(tr_purged["documents"]), 0)
 
             # Kiểm tra API cây thư mục duyệt ảnh trực tiếp kiểu Finder (/api/fs/roots, /api/fs/children, /api/fs/browse)
             browse_root = os.path.join(tmpdir, "finder_root")
@@ -851,6 +954,67 @@ class TestOfflineDesktopServerAPI(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(m_dst, "only_dst.png")))
             self.assertTrue(os.path.isfile(os.path.join(m_dst, "shared.png")))
             self.assertTrue(os.path.isfile(os.path.join(m_dst, "shared_copy.png")))
+            self.assertTrue(merged["fsHistory"]["canUndo"])
+
+            # Kiểm tra Undo / Redo cho trộn thư mục (Cut + Merge)
+            u_merge = self._post_json("/api/fs/undo", {})
+            self.assertTrue(u_merge["ok"])
+            self.assertTrue(os.path.isdir(m_src))
+            self.assertTrue(os.path.isfile(os.path.join(m_src, "only_src.png")))
+            self.assertTrue(os.path.isfile(os.path.join(m_src, "shared.png")))
+            self.assertFalse(os.path.exists(os.path.join(m_dst, "only_src.png")))
+            self.assertFalse(os.path.exists(os.path.join(m_dst, "shared_copy.png")))
+            self.assertTrue(u_merge["fsHistory"]["canRedo"])
+
+            r_merge = self._post_json("/api/fs/redo", {})
+            self.assertTrue(r_merge["ok"])
+            self.assertFalse(os.path.exists(m_src))
+            self.assertTrue(os.path.isfile(os.path.join(m_dst, "only_src.png")))
+            self.assertTrue(os.path.isfile(os.path.join(m_dst, "shared_copy.png")))
+
+            # Kiểm tra Undo / Redo cho Copy, Cut và Ghi đè (khôi phục nguyên bản file bị ghi đè!)
+            ur_a = os.path.join(browse_root, "ur_dir_a")
+            ur_b = os.path.join(browse_root, "ur_dir_b")
+            os.makedirs(ur_a, exist_ok=True)
+            os.makedirs(ur_b, exist_ok=True)
+            src_img_a = os.path.join(ur_a, "pic.png")
+            dst_img_b = os.path.join(ur_b, "pic.png")
+            Image.new("RGB", (24, 24), (220, 10, 10)).save(src_img_a)
+            Image.new("RGB", (24, 24), (10, 10, 220)).save(dst_img_b)
+            with open(dst_img_b, "rb") as _f:
+                orig_b_bytes = _f.read()
+
+            # 1) Overwrite Copy -> Undo khôi phục đúng file màu xanh ban đầu -> Redo ghi đè lại file đỏ
+            ow_cp = self._post_json(
+                "/api/fs/paste",
+                {"mode": "copy", "sourcePaths": [src_img_a], "destDir": ur_b, "conflictPolicy": "overwrite"},
+            )
+            self.assertEqual(ow_cp["pastedFiles"], 1)
+            with open(dst_img_b, "rb") as _f:
+                self.assertNotEqual(_f.read(), orig_b_bytes)
+            self._post_json("/api/fs/undo", {})
+            with open(dst_img_b, "rb") as _f:
+                self.assertEqual(_f.read(), orig_b_bytes)
+            self._post_json("/api/fs/redo", {})
+            with open(dst_img_b, "rb") as _f:
+                self.assertNotEqual(_f.read(), orig_b_bytes)
+
+            # 2) Cut / Move file -> Undo đưa file về thư mục gốc -> Redo chuyển lại sang đích
+            mv_src = os.path.join(ur_a, "move_me.png")
+            Image.new("RGB", (20, 20), (40, 200, 40)).save(mv_src)
+            mv_res = self._post_json(
+                "/api/fs/paste",
+                {"mode": "cut", "sourcePaths": [mv_src], "destDir": ur_b, "conflictPolicy": "keep_both"},
+            )
+            self.assertEqual(mv_res["pastedFiles"], 1)
+            self.assertFalse(os.path.exists(mv_src))
+            self.assertTrue(os.path.isfile(os.path.join(ur_b, "move_me.png")))
+            self._post_json("/api/fs/undo", {})
+            self.assertTrue(os.path.isfile(mv_src))
+            self.assertFalse(os.path.exists(os.path.join(ur_b, "move_me.png")))
+            self._post_json("/api/fs/redo", {})
+            self.assertFalse(os.path.exists(mv_src))
+            self.assertTrue(os.path.isfile(os.path.join(ur_b, "move_me.png")))
 
             # Cập nhật biến new_sub trỏ sang thư mục đã đổi tên để các bước test tiếp theo dùng
             new_sub = renamed_sub

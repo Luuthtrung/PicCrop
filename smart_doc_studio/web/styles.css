@@ -3131,6 +3131,19 @@ html.native-macos .glass-capsule {
   font-weight: 500;
 }
 
+.single-edit-pill.glass-capsule.active,
+html.native-macos .single-edit-pill.glass-capsule.active {
+  background: var(--accent) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+}
+
+.single-edit-pill.glass-capsule.active:hover,
+html.native-macos .single-edit-pill.glass-capsule.active:hover {
+  background: color-mix(in srgb, var(--accent) 88%, #000000) !important;
+  color: #ffffff !important;
+}
+
 .single-date-title {
   font-size: 13px;
   font-weight: 500;
@@ -3339,6 +3352,32 @@ html.native-macos .floating-panel.pdf-order-sidebar {
   height: 26px;
   padding: 0 9px;
   font-size: 12px;
+}
+
+.trash-actions-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px;
+}
+
+.trash-actions-pill.hidden {
+  display: none !important;
+}
+
+.trash-restore-btn {
+  color: var(--accent) !important;
+  font-weight: 500;
+}
+
+.trash-purge-btn {
+  color: var(--danger) !important;
+}
+
+.ft-trash-sep {
+  height: 1px;
+  margin: 10px 10px 6px;
+  background: var(--divider);
 }
 
 /* Ô tìm kiếm trên cùng cột cây thư mục bên trái */

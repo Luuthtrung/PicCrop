@@ -106,6 +106,16 @@
                   <button class="seg-btn" data-mode="pdf">Ghép ảnh</button>
                 </div>
               </div>
+
+              <div id="trashActionsPill" class="glass-capsule trash-actions-pill hidden">
+                <button type="button" id="btnTrashRestore" class="pill-btn sm-pill trash-restore-btn" title="Khôi phục ảnh đã chọn về thư mục gốc">
+                  <span>Khôi phục</span>
+                </button>
+                <span class="capsule-sep"></span>
+                <button type="button" id="btnTrashPurge" class="pill-btn sm-pill trash-purge-btn" title="Xóa vĩnh viễn ảnh đã chọn khỏi Thùng rác">
+                  <span>Xóa vĩnh viễn</span>
+                </button>
+              </div>
             </div>
 
             <!-- Cụm phải: Công cụ + Tìm kiếm viên thuốc giống Apple Photos -->
@@ -440,9 +450,9 @@
 
             <div class="sub-label">Chế độ tài liệu (Hiệu ứng bản quét)</div>
             <div class="three-col">
-              <button class="soft-btn doc-mode-btn" data-doc-mode="magic_color" disabled>Màu nét</button>
-              <button class="soft-btn doc-mode-btn" data-doc-mode="grayscale" disabled>Xám sạch</button>
-              <button class="soft-btn doc-mode-btn" data-doc-mode="bw" disabled>Đen trắng</button>
+              <button class="soft-btn doc-mode-btn" data-doc-mode="magic_color" title="Màu nét (CamScanner / Notes): Khử bóng đổ & ám vàng, làm trắng giấy, giữ màu con dấu và chữ ký" disabled>Màu nét</button>
+              <button class="soft-btn doc-mode-btn" data-doc-mode="grayscale" title="Xám sạch: Quét thang xám chuẩn in ấn, sạch nền giấy, giữ rõ sắc độ ảnh và chữ ký" disabled>Xám sạch</button>
+              <button class="soft-btn doc-mode-btn" data-doc-mode="bw" title="Đen trắng: Quét đen trắng sắc nét (Sauvola + khử răng cưa), sạch nền, rõ nét dấu tiếng Việt" disabled>Đen trắng</button>
             </div>
 
             <button id="btnResetOriginal" class="soft-btn full subtle-btn" disabled>Khôi phục ảnh gốc</button>
