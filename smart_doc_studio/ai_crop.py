@@ -16,11 +16,11 @@ import re
 import ssl
 import urllib.error
 import urllib.request
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image
 
 from .processor import (
     _build_directional_gradient_stack,
@@ -116,18 +116,6 @@ def load_ai_config() -> AICropConfig:
     return cfg
 
 
-def save_ai_config(cfg: AICropConfig) -> None:
-    """Lưu cấu hình Vision AI cục bộ tại ~/.smartdoc_studio/config.json (quyền 0600)."""
-    os.makedirs(CONFIG_DIR, exist_ok=True)
-    payload = {"ai_crop": asdict(cfg)}
-    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-    try:
-        os.chmod(CONFIG_PATH, 0o600)
-    except OSError:
-        pass
-
-
 def _build_ssl_context() -> ssl.SSLContext:
     """Tạo SSLContext tin cậy trên cả macOS (`/etc/ssl/cert.pem`) và Windows."""
     try:
@@ -182,28 +170,6 @@ def _http_request_json(
         raise RuntimeError(f"HTTP {exc.code}: {err_body or exc.reason}") from exc
     except urllib.error.URLError as exc:
         raise RuntimeError(f"Không kết nối được tới Gemini Vision AI ({exc.reason})") from exc
-
-
-def list_ai_models(cfg: AICropConfig) -> List[str]:
-    """Lấy danh sách các model Gemini Vision khả dụng cho API Key của người dùng."""
-    api_key = cfg.effective_api_key()
-    if not api_key:
-        raise RuntimeError("Vui lòng nhập Gemini API Key trước.")
-
-    url = f"{GEMINI_BASE_URL}/models?pageSize=100"
-    data = _http_request_json(url, headers={"x-goog-api-key": api_key}, timeout=12.0)
-
-    skip_tokens = ("embedding", "aqa", "imagen", "veo", "tts", "audio", "nano-banana", "image-generation", "robotics")
-    models: List[str] = []
-    for item in data.get("models", []):
-        methods = item.get("supportedGenerationMethods", [])
-        name = str(item.get("name", "")).replace("models/", "")
-        low = name.lower()
-        if "generateContent" in methods and "gemini" in low and not any(t in low for t in skip_tokens):
-            models.append(name)
-
-    models.sort(reverse=True)
-    return models[:16]
 
 
 def parse_ai_corner_response(
@@ -411,38 +377,3 @@ def detect_document_corners_ai(
         return quad, conf, "ai_vision+cv"
 
     return quad, conf, "ai_vision"
-
-
-def test_ai_connection(cfg: AICropConfig) -> Dict[str, Any]:
-    """Kiểm tra kết nối Vision AI bằng ảnh tài liệu mẫu nhỏ."""
-    test_cfg = AICropConfig(
-        enabled=True,
-        api_key=cfg.api_key,
-        model=cfg.model,
-        refine_edges=False,
-        timeout_sec=15.0,
-    )
-    if not test_cfg.is_ready():
-        return {"ok": False, "message": "Vui lòng nhập Gemini API Key trước khi kiểm tra."}
-
-    sample = Image.new("RGB", (240, 300), (40, 44, 52))
-    draw = ImageDraw.Draw(sample)
-    draw.polygon([(40, 35), (200, 45), (205, 265), (35, 255)], fill=(246, 246, 246))
-    for y in range(80, 220, 26):
-        draw.rectangle([60, y, 180, y + 6], fill=(35, 35, 40))
-
-    try:
-        quad, conf, method = detect_document_corners_ai(sample, test_cfg)
-        if quad is not None:
-            return {
-                "ok": True,
-                "message": f"Kết nối Vision AI ({test_cfg.effective_model()}) thành công — nhận diện 4 góc chính xác!",
-                "method": method,
-                "confidence": round(conf, 2),
-            }
-        return {
-            "ok": True,
-            "message": f"Kết nối Vision AI ({test_cfg.effective_model()}) thành công.",
-        }
-    except Exception as exc:
-        return {"ok": False, "message": f"Lỗi kết nối Vision AI: {exc}"}

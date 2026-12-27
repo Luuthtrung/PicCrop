@@ -715,7 +715,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         fileMenu.addItem(withTitle: "Đổi tên file ảnh… (F2)", action: #selector(menuRename), keyEquivalent: "r")
         fileMenu.addItem(withTitle: "Chuyển vào Thùng rác…", action: #selector(menuDeleteFromComputer), keyEquivalent: "\u{8}")
         fileMenu.addItem(NSMenuItem.separator())
-        fileMenu.addItem(withTitle: "Print to ...", action: #selector(menuExportPdf), keyEquivalent: "p")
+        fileMenu.addItem(withTitle: "Print", action: #selector(menuExportPdf), keyEquivalent: "p")
         fileMenu.addItem(withTitle: "Chia sẻ ảnh…", action: #selector(menuShareImages), keyEquivalent: "")
         fileMenu.addItem(NSMenuItem.separator())
         fileMenu.addItem(withTitle: "Đóng cửa sổ", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")

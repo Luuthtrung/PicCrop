@@ -85,20 +85,16 @@
               </div>
             </div>
 
-            <!-- Cụm giữa: Zoom lưới (-/+) + Chế độ (Chỉnh sửa ảnh / Ghép ảnh) -->
+            <!-- Cụm giữa: Zoom lưới (-/+) & nút Quay lại khi đang ở màn hình Print/Ghép ảnh -->
             <div class="topbar-mid-group">
               <div id="gridZoomPill" class="glass-capsule grid-zoom-pill" title="Thu phóng kích thước lưới ảnh (+ / - hoặc ⌘+Cuộn chuột)">
                 <button type="button" id="btnGridZoomOut" class="single-pill-icon" title="Thu nhỏ lưới (-)">−</button>
                 <button type="button" id="btnGridZoomIn" class="single-pill-icon" title="Phóng to lưới (+)">+</button>
               </div>
 
-              <div class="glass-capsule segmented-shell">
-                <div class="segmented" id="modeSegmented">
-                  <div class="seg-thumb" id="segThumb"></div>
-                  <button class="seg-btn active" data-mode="edit">Chỉnh sửa ảnh</button>
-                  <button class="seg-btn" data-mode="pdf">Ghép ảnh</button>
-                </div>
-              </div>
+              <button type="button" id="btnExitPdfMode" class="pill-btn sm-pill glass-capsule pdf-back-pill hidden" title="Quay lại xem &amp; chỉnh sửa ảnh (Esc)">
+                <span>‹ Quay lại</span>
+              </button>
 
               <div id="trashActionsPill" class="glass-capsule trash-actions-pill hidden">
                 <button type="button" id="btnTrashRestore" class="pill-btn sm-pill trash-restore-btn" title="Khôi phục ảnh đã chọn về thư mục gốc">
@@ -582,9 +578,9 @@
 
           <div class="insp-divider"></div>
 
-          <!-- Nút Print to ... -->
+          <!-- Nút Print -->
           <div class="insp-section">
-            <button id="btnExportPdf" class="accent-pill-btn full lg" disabled>Print to ...</button>
+            <button id="btnExportPdf" class="accent-pill-btn full lg" disabled>Print</button>
           </div>
         </div>
       </aside>
@@ -697,12 +693,12 @@
     </div>
   </div>
 
-  <!-- Hộp thoại Print to ... (In trực tiếp ra máy in hoặc Lưu dưới dạng PDF) -->
+  <!-- Hộp thoại Print (In trực tiếp ra máy in hoặc Lưu dưới dạng PDF) -->
   <div id="printToModalBackdrop" class="modal-backdrop hidden">
     <div class="modal-sheet glass print-to-modal" role="dialog" aria-modal="true">
       <div class="modal-header">
         <div>
-          <h2>Print to ...</h2>
+          <h2>Print</h2>
           <p id="printToSub" class="modal-sub">Chọn in trực tiếp ra máy in hoặc lưu dưới dạng file PDF</p>
         </div>
         <button id="btnClosePrintTo" class="mini-icon-btn" title="Đóng">✕</button>

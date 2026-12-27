@@ -199,6 +199,43 @@ class TestGooglePhotosDocumentCrop(unittest.TestCase):
         pred_none, _, _ = detect_document_corners(Image.fromarray(cv2.cvtColor(cropped_page, cv2.COLOR_BGR2RGB)))
         self.assertIsNone(pred_none)
 
+        # 5. Biểu mẫu có bảng dày đặc nhiều dòng kẻ bên trong đặt trên bàn 2 tông màu (laptop đen + gỗ sáng)
+        two_tone = wood_u8.copy()
+        two_tone[:240, :] = (42, 46, 54)  # Nửa trên tối như bàn phím/màn hình
+        dense_form = np.full((580, 420, 3), (245, 246, 248), dtype=np.uint8)
+        cv2.rectangle(dense_form, (28, 60), (392, 520), (20, 20, 22), 4)
+        for yy in range(90, 515, 26):
+            cv2.line(dense_form, (28, yy), (392, yy), (30, 30, 34), 2)
+        for xx in range(110, 360, 80):
+            cv2.line(dense_form, (xx, 60), (xx, 520), (30, 30, 34), 2)
+        q_form = np.array([[96, 108], [542, 120], [556, 712], [86, 698]], dtype=np.float32)
+        src_f = np.array([[0, 0], [419, 0], [419, 579], [0, 579]], dtype=np.float32)
+        Mf = cv2.getPerspectiveTransform(src_f, q_form)
+        wf = cv2.warpPerspective(dense_form, Mf, (W, H))
+        mf = np.zeros((H, W), dtype=np.uint8)
+        cv2.fillConvexPoly(mf, np.round(q_form).astype(np.int32), 255)
+        form_scene = two_tone.copy()
+        form_scene[mf > 0] = wf[mf > 0]
+        pred_f, _, _ = detect_document_corners(Image.fromarray(cv2.cvtColor(form_scene, cv2.COLOR_BGR2RGB)))
+        self.assertIsNotNone(pred_f)
+        self.assertGreater(quad_iou(pred_f, q_form), 0.94)
+
+        # 6. Chụp nghiêng phối cảnh mạnh bằng điện thoại (cạnh trên hẹp hơn nhiều so với cạnh dưới)
+        q_steep = np.array([[155, 130], [485, 138], [580, 710], [60, 700]], dtype=np.float32)
+        steep_img = paste_doc(wood_u8, q_steep)
+        pred_s, _, _ = detect_document_corners(steep_img)
+        self.assertIsNotNone(pred_s)
+        self.assertGreater(quad_iou(pred_s, q_steep), 0.93)
+        warped_s = warp_quad(steep_img, pred_s)
+        self.assertGreater(warped_s.height, warped_s.width * 1.15)
+
+        # 7. Giấy trắng đặt trên bàn xám sáng độ tương phản thấp
+        light_gray_desk = np.full((H, W, 3), (218, 220, 224), dtype=np.uint8)
+        q_lowc = np.array([[95, 100], [540, 112], [550, 715], [88, 702]], dtype=np.float32)
+        pred_lc, _, _ = detect_document_corners(paste_doc(light_gray_desk, q_lowc))
+        self.assertIsNotNone(pred_lc)
+        self.assertGreater(quad_iou(pred_lc, q_lowc), 0.93)
+
     def test_auto_crop_black_borders_and_scanner_rim(self) -> None:
         inner = _make_sample_document_image(260, 340)
         canvas = Image.new("RGB", (380, 460), (14, 14, 14))

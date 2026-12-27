@@ -396,12 +396,12 @@ def _is_valid_document_quad(quad: np.ndarray, w: int, h: int) -> bool:
     q = _order_quad_points(quad)
     img_area = float(w * h)
     area = _quad_area(q)
-    if area < img_area * 0.12 or area > img_area * 0.975:
+    if area < img_area * 0.08 or area > img_area * 0.985:
         return False
 
-    # Không cho đỉnh lệch quá xa ngoài khung ảnh
-    margin_x = w * 0.035
-    margin_y = h * 0.035
+    # Cho phép đỉnh suy rộng nhẹ ra sát ngoài khung ảnh khi một góc tài liệu bị sát viền camera
+    margin_x = w * 0.055
+    margin_y = h * 0.055
     if (
         q[:, 0].min() < -margin_x
         or q[:, 0].max() > w + margin_x
@@ -426,14 +426,14 @@ def _is_valid_document_quad(quad: np.ndarray, w: int, h: int) -> bool:
         return False
 
     sides = [float(np.linalg.norm(q[(i + 1) % 4] - q[i])) for i in range(4)]
-    if min(sides) < min(w, h) * 0.14:
+    if min(sides) < min(w, h) * 0.12:
         return False
-    if min(sides[0], sides[2]) / max(1.0, max(sides[0], sides[2])) < 0.45:
+    if min(sides[0], sides[2]) / max(1.0, max(sides[0], sides[2])) < 0.40:
         return False
-    if min(sides[1], sides[3]) / max(1.0, max(sides[1], sides[3])) < 0.45:
+    if min(sides[1], sides[3]) / max(1.0, max(sides[1], sides[3])) < 0.40:
         return False
 
-    # Kiểm tra 4 góc trong nằm trong [50°, 130°]
+    # Kiểm tra 4 góc trong nằm trong [42°, 138°] (hỗ trợ chụp nghiêng mạnh bằng điện thoại)
     for i in range(4):
         p_prev = q[(i - 1) % 4]
         p_curr = q[i]
@@ -445,10 +445,10 @@ def _is_valid_document_quad(quad: np.ndarray, w: int, h: int) -> bool:
             return False
         cos_a = np.clip(float(np.dot(v1, v2)) / denom, -1.0, 1.0)
         angle = float(np.degrees(np.arccos(cos_a)))
-        if angle < 50.0 or angle > 130.0:
+        if angle < 42.0 or angle > 138.0:
             return False
 
-    # Kiểm tra tính nhất quán hướng giữa 2 cặp cạnh đối (phối cảnh thực tế <= 28°)
+    # Kiểm tra tính nhất quán hướng giữa 2 cặp cạnh đối (phối cảnh thực tế <= 36°)
     def _angle_diff_deg(v_a: np.ndarray, v_b: np.ndarray) -> float:
         na = float(np.linalg.norm(v_a))
         nb = float(np.linalg.norm(v_b))
@@ -457,9 +457,9 @@ def _is_valid_document_quad(quad: np.ndarray, w: int, h: int) -> bool:
         cos_v = np.clip(abs(float(np.dot(v_a, v_b))) / (na * nb), 0.0, 1.0)
         return float(np.degrees(np.arccos(cos_v)))
 
-    if _angle_diff_deg(q[1] - q[0], q[2] - q[3]) > 28.0:
+    if _angle_diff_deg(q[1] - q[0], q[2] - q[3]) > 36.0:
         return False
-    if _angle_diff_deg(q[3] - q[0], q[2] - q[1]) > 28.0:
+    if _angle_diff_deg(q[3] - q[0], q[2] - q[1]) > 36.0:
         return False
 
     return True
@@ -627,12 +627,41 @@ def _extract_lsd_line_clusters(
             if cl["mx"] > cx * 1.04:
                 right_c.append(cl)
 
-    top_c.sort(key=lambda c: c["total_len"], reverse=True)
-    bot_c.sort(key=lambda c: c["total_len"], reverse=True)
-    left_c.sort(key=lambda c: c["total_len"], reverse=True)
-    right_c.sort(key=lambda c: c["total_len"], reverse=True)
+    # Chọn đa dạng mỗi phía: kết hợp 3 cụm dài nhất + 3 cụm nằm ngoài cùng đủ dài
+    # (đảm bảo tài liệu nhiều bảng/dòng kẻ bên trong KHÔNG bao giờ đẩy mất cạnh ngoài thật của tờ giấy!)
+    def _select_diverse(items: List[dict], pos_key: str, outer_min: bool, limit: int = 6) -> List[dict]:
+        if len(items) <= limit:
+            return sorted(items, key=lambda c: c["total_len"], reverse=True)
+        by_len = sorted(items, key=lambda c: c["total_len"], reverse=True)
+        chosen: List[dict] = []
+        seen_ids = set()
+        for c in by_len[:3]:
+            chosen.append(c)
+            seen_ids.add(id(c))
+        # Chỉ lấy các cụm ngoài cùng có chiều dài đáng kể (không dính nhiễu vụn ở rìa ảnh)
+        min_outer_len = max(min_cluster_len, min(w, h) * 0.14)
+        outer_pool = [c for c in items if c["total_len"] >= min_outer_len]
+        outer_pool.sort(key=lambda c: c[pos_key], reverse=not outer_min)
+        for c in outer_pool:
+            if len(chosen) >= limit:
+                break
+            if id(c) not in seen_ids:
+                chosen.append(c)
+                seen_ids.add(id(c))
+        for c in by_len:
+            if len(chosen) >= limit:
+                break
+            if id(c) not in seen_ids:
+                chosen.append(c)
+                seen_ids.add(id(c))
+        return chosen
 
-    return top_c[:6], bot_c[:6], left_c[:6], right_c[:6]
+    return (
+        _select_diverse(top_c, "my", True, 6),
+        _select_diverse(bot_c, "my", False, 6),
+        _select_diverse(left_c, "mx", True, 6),
+        _select_diverse(right_c, "mx", False, 6),
+    )
 
 
 def _quads_from_lsd_lines(
@@ -640,16 +669,20 @@ def _quads_from_lsd_lines(
     w: int,
     h: int,
 ) -> List[np.ndarray]:
-    """Tổ hợp các cụm cạnh thẳng LSD thành tập ứng viên 4 góc sắc nét (không cắt sớm thiên vị)."""
+    """Tổ hợp các cụm cạnh thẳng LSD thành tập ứng viên 4 góc sắc nét (ưu tiên cả cạnh dài lẫn cạnh ngoài cùng)."""
     top_c, bot_c, left_c, right_c = _extract_lsd_line_clusters(gray_channels, w, h)
 
-    # Giữ tối đa 5 cụm mạnh nhất mỗi phía + 1 mép khung ảnh dự phòng (5x5x5x5 = tối đa 625 phép thử hình học)
-    top_lines = [c["line"] for c in top_c[:5]] + [(1.0, 0.0, 0.0, 1.0)]
-    bot_lines = [c["line"] for c in bot_c[:5]] + [(1.0, 0.0, 0.0, float(h - 2))]
-    left_lines = [c["line"] for c in left_c[:5]] + [(0.0, 1.0, 1.0, 0.0)]
-    right_lines = [c["line"] for c in right_c[:5]] + [(0.0, 1.0, float(w - 2), 0.0)]
+    # Giữ tối đa 5 cụm đa dạng mỗi phía + 1 mép khung ảnh dự phòng
+    top_sel = top_c[:5]
+    bot_sel = bot_c[:5]
+    left_sel = left_c[:5]
+    right_sel = right_c[:5]
+    top_lines = [c["line"] for c in top_sel] + [(1.0, 0.0, 0.0, 1.0)]
+    bot_lines = [c["line"] for c in bot_sel] + [(1.0, 0.0, 0.0, float(h - 2))]
+    left_lines = [c["line"] for c in left_sel] + [(0.0, 1.0, 1.0, 0.0)]
+    right_lines = [c["line"] for c in right_sel] + [(0.0, 1.0, float(w - 2), 0.0)]
 
-    n_top, n_bot, n_left, n_right = len(top_c[:5]), len(bot_c[:5]), len(left_c[:5]), len(right_c[:5])
+    n_top, n_bot, n_left, n_right = len(top_sel), len(bot_sel), len(left_sel), len(right_sel)
     quads: List[np.ndarray] = []
 
     for ti, lt in enumerate(top_lines):
@@ -778,25 +811,64 @@ def _build_directional_gradient_stack(
     lab_bi: np.ndarray,
     l_closed: np.ndarray,
     sat_bi: np.ndarray,
+    l_clahe: Optional[np.ndarray] = None,
 ) -> List[Tuple[np.ndarray, np.ndarray, float]]:
-    """Tạo ngăn xếp gradient có hướng (gx, gy, scale_ref) trên các kênh L_closed, L, A, B, S.
+    """Tạo ngăn xếp gradient có hướng (gx, gy, scale_ref) trên các kênh L_closed, CLAHE_L, L, A, B, S.
 
     Dùng ngưỡng bão hòa mềm `tanh(proj / scale_ref)` nên biên giấy trắng trên bàn sáng
-    KHÔNG bị đè bẹp bởi chữ đen bên trong trang.
+    hoặc bàn đá/gỗ đồng màu KHÔNG bị đè bẹp bởi chữ đen bên trong trang.
     """
-    specs = [
+    specs: List[Tuple[np.ndarray, float]] = [
         (l_closed.astype(np.float32), 34.0),
         (lab_bi[:, :, 0].astype(np.float32), 40.0),
-        (lab_bi[:, :, 1].astype(np.float32), 16.0),
-        (lab_bi[:, :, 2].astype(np.float32), 16.0),
-        (sat_bi.astype(np.float32), 36.0),
+        (lab_bi[:, :, 1].astype(np.float32), 15.0),
+        (lab_bi[:, :, 2].astype(np.float32), 15.0),
+        (sat_bi.astype(np.float32), 34.0),
     ]
+    if l_clahe is not None:
+        specs.append((l_clahe.astype(np.float32), 38.0))
     stack = []
     for ch, s_ref in specs:
         gx = cv2.Sobel(ch, cv2.CV_32F, 1, 0, ksize=3)
         gy = cv2.Sobel(ch, cv2.CV_32F, 0, 1, ksize=3)
         stack.append((gx, gy, s_ref))
     return stack
+
+
+def _compute_multizone_border_distance(lab_bi: np.ndarray) -> Tuple[np.ndarray, float]:
+    """Tính bản đồ khoảng cách màu LAB tới nền 4 cạnh ngoài ảnh (xử lý bàn có gradient sáng/vật thể lộn xộn).
+
+    Thay vì 1 màu trung vị toàn viền (dễ hỏng khi phía trên có laptop tối còn hai bên là bàn gỗ sáng),
+    mô hình hóa độc lập 4 dải viền và lấy khoảng cách nhỏ nhất tới tập mẫu màu nền biên.
+    """
+    sh, sw = lab_bi.shape[:2]
+    ry, rx = max(3, int(sh * 0.035)), max(3, int(sw * 0.035))
+    strips = [
+        lab_bi[:ry, :, :].reshape(-1, 3),
+        lab_bi[-ry:, :, :].reshape(-1, 3),
+        lab_bi[:, :rx, :].reshape(-1, 3),
+        lab_bi[:, -rx:, :].reshape(-1, 3),
+    ]
+    protos: List[np.ndarray] = []
+    for st in strips:
+        med = np.median(st, axis=0)
+        if not any(float(np.linalg.norm(med - p)) < 10.0 for p in protos):
+            protos.append(med)
+    # Tính min distance tới các màu nền viền
+    min_dist = np.linalg.norm(lab_bi - protos[0][None, None, :], axis=2)
+    for p in protos[1:]:
+        d = np.linalg.norm(lab_bi - p[None, None, :], axis=2)
+        min_dist = np.minimum(min_dist, d)
+
+    ring_mask = np.zeros((sh, sw), dtype=bool)
+    ring_mask[:ry, :] = True
+    ring_mask[-ry:, :] = True
+    ring_mask[:, :rx] = True
+    ring_mask[:, -rx:] = True
+    ring_vals = min_dist[ring_mask]
+    ring_med = float(np.median(ring_vals))
+    ring_mad = float(np.median(np.abs(ring_vals - ring_med)))
+    return min_dist.astype(np.float32), float(ring_med + 2.6 * ring_mad)
 
 
 def _edge_alignment_score(
@@ -808,32 +880,25 @@ def _edge_alignment_score(
     h: int,
     n_samples: int = 44,
 ) -> float:
-    """Đo độ bám cạnh có hướng và tính nhất quán dấu gradient dọc theo một cạnh tứ giác."""
+    """Đo độ bám cạnh có hướng và tính nhất quán dấu gradient dọc theo một cạnh tứ giác (vector hóa 5 dải ±2px)."""
     edge_vec = p1 - p0
-    ts = np.linspace(0.06, 0.94, n_samples)
+    ts = np.linspace(0.06, 0.94, n_samples, dtype=np.float32)
     pts = p0[None, :] + ts[:, None] * edge_vec[None, :]
+    offsets = np.array([-2.0, -1.0, 0.0, 1.0, 2.0], dtype=np.float32)
+    sp = pts[None, :, :] + offsets[:, None, None] * normal[None, None, :]
+    xs = np.clip(np.round(sp[:, :, 0]).astype(int), 0, w - 1)
+    ys = np.clip(np.round(sp[:, :, 1]).astype(int), 0, h - 1)
     nx, ny = float(normal[0]), float(normal[1])
+    sample_idx = np.arange(n_samples)
 
     best_channel_score = 0.0
     for gx, gy, s_ref in grad_stack:
-        # Lấy giá trị chiếu dọc theo pháp tuyến tại dải ±2px (giữ dấu của độ lớn cực đại)
-        best_signed = np.zeros(n_samples, dtype=np.float32)
-        best_abs = np.zeros(n_samples, dtype=np.float32)
-        for off in (-2.0, -1.0, 0.0, 1.0, 2.0):
-            sp = pts + off * normal[None, :]
-            xs = np.clip(np.round(sp[:, 0]).astype(int), 0, w - 1)
-            ys = np.clip(np.round(sp[:, 1]).astype(int), 0, h - 1)
-            proj = (gx[ys, xs] * nx + gy[ys, xs] * ny) / s_ref
-            ap = np.abs(proj)
-            better = ap > best_abs
-            best_abs[better] = ap[better]
-            best_signed[better] = proj[better]
-
+        proj = (gx[ys, xs] * nx + gy[ys, xs] * ny) / s_ref
+        best_row = np.argmax(np.abs(proj), axis=0)
+        best_signed = proj[best_row, sample_idx]
         th_signed = np.tanh(best_signed)
-        th_abs = np.abs(th_signed)
-        # Cạnh tài liệu thật vừa có độ mạnh liên tục vừa có DẤU NHẤT QUÁN dọc cả cạnh
         sign_consistency = float(abs(np.mean(th_signed)))
-        continuity = float((th_abs >= 0.25).mean())
+        continuity = float((np.abs(th_signed) >= 0.25).mean())
         ch_score = 0.58 * sign_consistency + 0.42 * continuity
         if ch_score > best_channel_score:
             best_channel_score = ch_score
@@ -846,14 +911,16 @@ def _score_document_quad(
     grad_stack: List[Tuple[np.ndarray, np.ndarray, float]],
     lab_bi: np.ndarray,
     grabcut_mask_small: Optional[np.ndarray],
+    bg_dist_small: Optional[np.ndarray] = None,
     n_samples: int = 32,
 ) -> float:
-    """Bộ chấm điểm tứ giác chuẩn Google Photos:
+    """Bộ chấm điểm tứ giác chuẩn Google Photos / CamScanner nâng cao:
 
     1. Độ bám cạnh có hướng & đồng dấu (loại cạnh cắt ngang chữ/vân bàn)
     2. Độ đồng nhất màu mép trong 4 phía (loại tứ giác lẹm sang mặt bàn)
-    3. Độ phân tách màu trong-vs-ngoài (loại khung bảng đen in trên nền giấy trắng!)
-    4. Khớp mặt nạ GrabCut (IoU) & độ vuông góc/diện tích tự nhiên
+    3. Độ phân tách màu trong-vs-ngoài cả dải gần lẫn dải xa (loại triệt để khung bảng đen/viền in trên nền giấy!)
+    4. Khớp mặt nạ GrabCut (IoU) & độ phân tách nền viền đa vùng (bg_sep)
+    5. Diện tích tự nhiên & chống cắt giả khi ảnh đã crop sát sẵn
     """
     h, w = lab_bi.shape[:2]
     q = _order_quad_points(quad)
@@ -861,12 +928,14 @@ def _score_document_quad(
 
     edge_scores: List[float] = []
     io_scores: List[float] = []
+    far_io_steps: List[float] = []
     inner_medians: List[np.ndarray] = []
     inner_mads: List[float] = []
     frame_touch_count = 0
 
     inset_px = max(6.0, min(w, h) * 0.024)
-    outset_px = max(7.0, min(w, h) * 0.028)
+    outset_near = max(7.0, min(w, h) * 0.028)
+    outset_far = max(13.0, min(w, h) * 0.052)
 
     for i in range(4):
         p0 = q[i]
@@ -898,11 +967,12 @@ def _score_document_quad(
         else:
             edge_scores.append(_edge_alignment_score(p0, p1, normal, grad_stack, w, h, n_samples=n_samples))
 
-        # 2 & 3. Lấy mẫu dải màu LAB bên trong và bên ngoài cạnh
+        # 2 & 3. Lấy mẫu dải màu LAB bên trong và 2 dải bên ngoài cạnh (gần + xa để chặn khung bảng in!)
         ts = np.linspace(0.10, 0.90, max(20, n_samples - 4))
         pts = p0[None, :] + ts[:, None] * edge_vec[None, :]
         in_pts = pts + inset_px * normal[None, :]
-        out_pts = pts - outset_px * normal[None, :]
+        out_pts = pts - outset_near * normal[None, :]
+        far_pts = pts - outset_far * normal[None, :]
 
         ix = np.clip(np.round(in_pts[:, 0]).astype(int), 0, w - 1)
         iy = np.clip(np.round(in_pts[:, 1]).astype(int), 0, h - 1)
@@ -922,8 +992,24 @@ def _score_document_quad(
             out_med = np.median(out_colors, axis=0)
             step_med = float(np.linalg.norm(in_med - out_med))
             step_pt = float(np.median(np.linalg.norm(in_colors[out_valid] - out_colors, axis=1)))
-            step_val = 0.65 * step_med + 0.35 * step_pt
-            io_scores.append(float(np.tanh(step_val / 28.0)))
+            step_near = 0.65 * step_med + 0.35 * step_pt
+
+            # Kiểm tra thêm dải ngoài xa hơn: nếu là khung bảng in trên tờ giấy trắng, dải xa sẽ quay lại màu giấy trắng!
+            far_valid = (
+                (far_pts[:, 0] >= 0) & (far_pts[:, 0] < w) & (far_pts[:, 1] >= 0) & (far_pts[:, 1] < h)
+            )
+            if int(far_valid.sum()) >= 6:
+                fx = far_pts[far_valid, 0].astype(int)
+                fy = far_pts[far_valid, 1].astype(int)
+                far_colors = lab_bi[fy, fx]
+                far_med = np.median(far_colors, axis=0)
+                step_far = float(np.linalg.norm(in_med - far_med))
+                far_io_steps.append(step_far)
+                step_val = min(step_near, 0.55 * step_near + 0.45 * step_far)
+            else:
+                step_val = step_near
+
+            io_scores.append(float(np.tanh(step_val / 26.0)))
         else:
             io_scores.append(0.28)
 
@@ -944,35 +1030,65 @@ def _score_document_quad(
         0.65 * np.exp(-across_spread / 30.0) + 0.35 * np.exp(-within_spread / 24.0)
     )
 
-    # Điểm khớp GrabCut (IoU tính trên mặt nạ thu gọn ~120px nên cực nhanh)
+    # Điểm khớp GrabCut (IoU) và độ phân tách so với nền viền đa vùng trên mặt nạ thu gọn ~120px
     gc_bonus = 0.0
-    if grabcut_mask_small is not None:
-        gh, gw = grabcut_mask_small.shape[:2]
+    bg_sep_score = 0.0
+    mask_ref = grabcut_mask_small if grabcut_mask_small is not None else bg_dist_small
+    if mask_ref is not None:
+        gh, gw = mask_ref.shape[:2]
         q_small = q.copy()
         q_small[:, 0] *= gw / float(w)
         q_small[:, 1] *= gh / float(h)
         q_mask = np.zeros((gh, gw), dtype=np.uint8)
         cv2.fillConvexPoly(q_mask, np.round(q_small).astype(np.int32), 255)
-        inter = float(np.count_nonzero((q_mask > 0) & (grabcut_mask_small > 0)))
-        union = float(np.count_nonzero((q_mask > 0) | (grabcut_mask_small > 0)))
-        if union > 0:
-            gc_bonus = inter / union
+        q_in = q_mask > 0
+
+        if grabcut_mask_small is not None and grabcut_mask_small.shape == (gh, gw):
+            gc_in = grabcut_mask_small > 0
+            inter = float(np.count_nonzero(q_in & gc_in))
+            union = float(np.count_nonzero(q_in | gc_in))
+            if union > 0:
+                gc_bonus = inter / union
+
+        if bg_dist_small is not None and bg_dist_small.shape == (gh, gw):
+            out_mask = ~q_in
+            if int(np.count_nonzero(q_in)) >= 12 and int(np.count_nonzero(out_mask)) >= 12:
+                in_bg_d = float(np.median(bg_dist_small[q_in]))
+                out_bg_d = float(np.median(bg_dist_small[out_mask]))
+                bg_sep_score = float(np.tanh(max(0.0, in_bg_d - out_bg_d) / 22.0))
 
     area_ratio = _quad_area(q) / float(w * h)
-    if area_ratio < 0.22:
-        area_score = (area_ratio / 0.22) * 0.6
-    elif area_ratio <= 0.90:
-        area_score = 0.72 + 0.28 * ((area_ratio - 0.22) / 0.68)
+    if area_ratio < 0.18:
+        area_score = (area_ratio / 0.18) * 0.65
+    elif area_ratio <= 0.92:
+        area_score = 0.74 + 0.26 * ((area_ratio - 0.18) / 0.74)
     else:
-        area_score = max(0.25, 1.0 - (area_ratio - 0.90) * 7.0)
+        area_score = max(0.25, 1.0 - (area_ratio - 0.92) * 7.5)
 
-    if grabcut_mask_small is not None:
+    if grabcut_mask_small is not None and bg_dist_small is not None:
+        total = (
+            0.30 * edge_final
+            + 0.23 * io_final
+            + 0.15 * inner_uniformity
+            + 0.16 * gc_bonus
+            + 0.09 * bg_sep_score
+            + 0.07 * area_score
+        )
+    elif grabcut_mask_small is not None:
         total = (
             0.32 * edge_final
             + 0.24 * io_final
             + 0.16 * inner_uniformity
             + 0.20 * gc_bonus
             + 0.08 * area_score
+        )
+    elif bg_dist_small is not None:
+        total = (
+            0.34 * edge_final
+            + 0.25 * io_final
+            + 0.18 * inner_uniformity
+            + 0.14 * bg_sep_score
+            + 0.09 * area_score
         )
     else:
         total = (
@@ -982,12 +1098,54 @@ def _score_document_quad(
             + 0.12 * area_score
         )
 
-    if io_final < 0.28:
-        total *= 0.55
-    if edge_final < 0.30:
+    if io_final < 0.26:
+        total *= 0.52
+    if edge_final < 0.28:
         total *= 0.65
+    # Phạt mạnh nếu >= 3 cạnh có vùng ngoài xa trùng màu với bên trong (dấu hiệu đặc trưng của khung bảng in trong trang!)
+    if len(far_io_steps) >= 3 and sum(1 for s in far_io_steps if s < 10.0) >= 3:
+        total *= 0.50
 
     return float(total)
+
+
+def _sharp_edge_profile_score(
+    p0: np.ndarray,
+    p1: np.ndarray,
+    normal: np.ndarray,
+    grad_stack: List[Tuple[np.ndarray, np.ndarray, float]],
+    w: int,
+    h: int,
+    n_samples: int = 40,
+) -> float:
+    """Chấm độ bám cạnh chính xác từng sub-pixel (không làm mờ ±2px) để tinh chỉnh sát mép giấy."""
+    edge_vec = p1 - p0
+    ts = np.linspace(0.06, 0.94, n_samples)
+    pts = p0[None, :] + ts[:, None] * edge_vec[None, :]
+    xs_f = np.clip(pts[:, 0], 0.0, float(w - 1))
+    ys_f = np.clip(pts[:, 1], 0.0, float(h - 1))
+    x0 = np.floor(xs_f).astype(int)
+    y0 = np.floor(ys_f).astype(int)
+    x1 = np.minimum(x0 + 1, w - 1)
+    y1 = np.minimum(y0 + 1, h - 1)
+    wx = (xs_f - x0).astype(np.float32)
+    wy = (ys_f - y0).astype(np.float32)
+    w00 = (1.0 - wx) * (1.0 - wy)
+    w10 = wx * (1.0 - wy)
+    w01 = (1.0 - wx) * wy
+    w11 = wx * wy
+
+    nx, ny = float(normal[0]), float(normal[1])
+    best_sc = 0.0
+    for gx, gy, s_ref in grad_stack:
+        vx = w00 * gx[y0, x0] + w10 * gx[y0, x1] + w01 * gx[y1, x0] + w11 * gx[y1, x1]
+        vy = w00 * gy[y0, x0] + w10 * gy[y0, x1] + w01 * gy[y1, x0] + w11 * gy[y1, x1]
+        proj = (vx * nx + vy * ny) / s_ref
+        th = np.tanh(proj)
+        sc = 0.62 * float(abs(np.mean(th))) + 0.38 * float((np.abs(th) >= 0.28).mean())
+        if sc > best_sc:
+            best_sc = sc
+    return float(best_sc)
 
 
 def _refine_quad_edges(
@@ -995,7 +1153,7 @@ def _refine_quad_edges(
     grad_stack: List[Tuple[np.ndarray, np.ndarray, float]],
     lab_bi: np.ndarray,
 ) -> np.ndarray:
-    """Tinh chỉnh vị trí từng cạnh (±6px dọc pháp tuyến) để bám khít chính xác từng pixel mép giấy."""
+    """Tinh chỉnh vị trí (±10px) + góc nghiêng nhỏ (±1.8°) + sub-pixel (±0.5px) từng cạnh để bám khít mép giấy."""
     h, w = lab_bi.shape[:2]
     q = _order_quad_points(quad)
     center = q.mean(axis=0)
@@ -1010,23 +1168,66 @@ def _refine_quad_edges(
             return q
         dir_v = edge_vec / length
         normal = np.array([-dir_v[1], dir_v[0]], dtype=np.float32)
-        if float(np.dot(normal, center - 0.5 * (p0 + p1))) < 0:
+        mid = 0.5 * (p0 + p1)
+        if float(np.dot(normal, center - mid)) < 0:
             normal = -normal
 
+        # Không dịch chuyển cạnh đã bám sát biên khung ảnh
+        on_frame = (
+            (p0[0] <= 2.5 and p1[0] <= 2.5)
+            or (p0[0] >= w - 3.5 and p1[0] >= w - 3.5)
+            or (p0[1] <= 2.5 and p1[1] <= 2.5)
+            or (p0[1] >= h - 3.5 and p1[1] >= h - 3.5)
+        )
+        if on_frame:
+            refined_lines.append((float(dir_v[0]), float(dir_v[1]), float(p0[0]), float(p0[1])))
+            continue
+
+        # Bước 1: Quét dịch song song ±10px bằng gradient nội suy song tuyến sắc nét
         best_shift = 0.0
-        best_val = -1.0
-        for shift in range(-6, 7):
+        best_val = _sharp_edge_profile_score(p0, p1, normal, grad_stack, w, h, n_samples=36)
+        for shift in range(-10, 11):
+            if shift == 0:
+                continue
             sp0 = p0 + shift * normal
             sp1 = p1 + shift * normal
-            val = _edge_alignment_score(sp0, sp1, normal, grad_stack, w, h, n_samples=32)
-            # Ưu tiên nhẹ vị trí gốc khi điểm ngang nhau để tránh trôi cạnh
-            val -= abs(shift) * 0.004
-            if val > best_val:
-                best_val = val
+            val = _sharp_edge_profile_score(sp0, sp1, normal, grad_stack, w, h, n_samples=36)
+            penalized = val - abs(shift) * 0.0032
+            if penalized > best_val + 0.008:
+                best_val = penalized
                 best_shift = float(shift)
 
-        np0 = p0 + best_shift * normal
-        refined_lines.append((float(dir_v[0]), float(dir_v[1]), float(np0[0]), float(np0[1])))
+        # Bước 2: Tinh chỉnh góc nhỏ ±1.8° quanh trung điểm và dịch sub-pixel ±0.5px
+        best_dir = dir_v
+        best_mid = mid + best_shift * normal
+        best_n = normal
+        half_len = 0.5 * length
+        cur_base = _sharp_edge_profile_score(
+            best_mid - half_len * best_dir, best_mid + half_len * best_dir, best_n, grad_stack, w, h, n_samples=40
+        )
+
+        for deg in (-1.8, -0.9, 0.0, 0.9, 1.8):
+            rad = np.radians(deg)
+            ca, sa = float(np.cos(rad)), float(np.sin(rad))
+            cand_dir = np.array([dir_v[0] * ca - dir_v[1] * sa, dir_v[0] * sa + dir_v[1] * ca], dtype=np.float32)
+            cand_n = np.array([-cand_dir[1], cand_dir[0]], dtype=np.float32)
+            if float(np.dot(cand_n, normal)) < 0:
+                cand_n = -cand_n
+            for sub in (-0.5, 0.0, 0.5):
+                if deg == 0.0 and sub == 0.0:
+                    continue
+                cm = mid + (best_shift + sub) * normal
+                cp0 = cm - half_len * cand_dir
+                cp1 = cm + half_len * cand_dir
+                val = _sharp_edge_profile_score(cp0, cp1, cand_n, grad_stack, w, h, n_samples=40)
+                penalized = val - abs(deg) * 0.004 - abs(sub) * 0.002
+                if penalized > cur_base + 0.006:
+                    cur_base = penalized
+                    best_dir = cand_dir
+                    best_mid = cm
+                    best_n = cand_n
+
+        refined_lines.append((float(best_dir[0]), float(best_dir[1]), float(best_mid[0]), float(best_mid[1])))
 
     # Giao lại 4 đường thẳng đã tinh chỉnh để lấy 4 góc mới sắc nét
     new_pts = []
@@ -1137,14 +1338,14 @@ def detect_document_corners(
     img: Image.Image,
     tolerance: int = 24,
 ) -> Tuple[Optional[np.ndarray], float, str]:
-    """Engine nhận diện 4 góc tài liệu 6 tầng (chuẩn Google Photos, 100% offline).
+    """Engine nhận diện 4 góc tài liệu 6 tầng nâng cao (chuẩn Google Photos / CamScanner, 100% offline).
 
-    1. Tiền xử lý bảo toàn biên (Bilateral + Replicate-padded Text-Erasure Close)
-    2. Tổ hợp cụm cạnh thẳng LSD (Line Segment Detector) giao nhau thành 4 góc
-    3. GrabCut GMM gieo hạt Tâm-vs-Viền (tách tài liệu trên bàn lộn xộn / sáng màu)
-    4. Biên đa kênh LAB/HSV + Phân tách màu so với viền ngoài + Quét viền phẳng
-    5. Chấm điểm 4 tiêu chí: Gradient đồng dấu + Đồng nhất mép trong + Tương phản trong/ngoài + GrabCut IoU
-    6. Bám khít cạnh sub-pixel (±6px) loại sạch dải nền thừa ở mép
+    1. Tiền xử lý đa kênh (Bilateral + Replicate-padded Text-Erasure Close + CLAHE tương phản cục bộ)
+    2. Tổ hợp cụm cạnh thẳng LSD đa dạng (ưu tiên cả cạnh dài nhất lẫn cạnh ngoài cùng để thắng bảng/dòng kẻ)
+    3. GrabCut GMM gieo hạt Tâm-vs-Viền & Bản đồ khoảng cách nền viền 4 phía (xử lý bàn có gradient / lộn xộn)
+    4. Contours đa kênh (Canny LAB/HSV/CLAHE + Otsu + Border-Distance + Adaptive Threshold + Quét viền phẳng)
+    5. Chấm điểm 5 tiêu chí: Gradient đồng dấu + Tương phản gần/xa (chặn khung bảng) + Đồng nhất mép trong + GrabCut IoU + Phân tách nền viền
+    6. Tinh chỉnh bám khít từng cạnh (±10px + xoay góc nhỏ ±1.8° + sub-pixel ±0.5px)
 
     Returns:
         (quad_4x2 ở tọa độ ảnh gốc [TL, TR, BR, BL] hoặc None, confidence 0..1, nguồn phát hiện)
@@ -1163,9 +1364,8 @@ def detect_document_corners(
     )
     sh, sw = small.shape[:2]
 
-    # Tầng 1: Tiền xử lý hai nhánh (bảo toàn cả giấy sáng trên nền tối & tài liệu tối trên nền sáng)
-    bilateral_bgr = cv2.bilateralFilter(small, d=9, sigmaColor=55, sigmaSpace=55)
-    # Pad trước khi morphological closing để không dính mép giấy vào viền khung ảnh
+    # Tầng 1: Tiền xử lý hai nhánh + CLAHE tăng tương phản mép giấy mờ trên bàn sáng/gỗ/đá
+    bilateral_bgr = cv2.bilateralFilter(small, d=7, sigmaColor=52, sigmaSpace=52)
     pad_m = 12
     padded = cv2.copyMakeBorder(bilateral_bgr, pad_m, pad_m, pad_m, pad_m, cv2.BORDER_REPLICATE)
     k_close = cv2.getStructuringElement(cv2.MORPH_RECT, (9, 9))
@@ -1179,15 +1379,17 @@ def detect_document_corners(
 
     l_closed = lab_closed[:, :, 0]
     sat_bi = hsv_bi[:, :, 1]
+    l_clahe = cv2.createCLAHE(clipLimit=2.6, tileGridSize=(8, 8)).apply(l_closed)
 
-    # Ngăn xếp gradient có hướng đã hiệu chuẩn (chống chữ đen đè bẹp biên giấy)
-    grad_stack = _build_directional_gradient_stack(lab_bi, l_closed, sat_bi)
+    # Ngăn xếp gradient có hướng đã hiệu chuẩn (chống chữ đen đè bẹp biên giấy & bật rõ biên giấy mờ)
+    grad_stack = _build_directional_gradient_stack(lab_bi, l_closed, sat_bi, l_clahe=l_clahe)
 
     candidates: List[Tuple[np.ndarray, str]] = []
 
     # Tầng 2: LSD phát hiện cạnh thẳng đồng tuyến và tổ hợp thành 4 góc
     lsd_inputs = [
         l_closed,
+        l_clahe,
         lab_bi[:, :, 0].astype(np.uint8),
         lab_bi[:, :, 1].astype(np.uint8),
         lab_bi[:, :, 2].astype(np.uint8),
@@ -1196,17 +1398,19 @@ def detect_document_corners(
     for q in _quads_from_lsd_lines(lsd_inputs, sw, sh):
         candidates.append((q, "lsd"))
 
-    # Tầng 3: GrabCut gieo hạt Tâm-vs-Viền
+    # Tầng 3: GrabCut gieo hạt Tâm-vs-Viền + Bản đồ khoảng cách nền 4 viền độc lập
     gc_quads, gc_mask = _grabcut_document_segmentation(bilateral_bgr, text_erased_bgr)
     for q in gc_quads:
         candidates.append((q, "grabcut"))
 
-    # Tầng 4: Contours đa kênh (Canny LAB/HSV + Otsu + Border-Color-Distance)
+    bg_dist_map, bg_ring_thr = _compute_multizone_border_distance(lab_bi)
+
+    # Tầng 4: Contours đa kênh (Canny LAB/HSV/CLAHE + Otsu + Multi-zone Border-Distance)
     fused_edges = np.zeros((sh, sw), dtype=np.uint8)
     for ch_u8 in lsd_inputs:
         med = float(np.median(ch_u8))
-        lo = int(max(10, 0.50 * med))
-        hi = int(min(255, max(lo + 28, 1.45 * med)))
+        lo = int(max(10, 0.48 * med))
+        hi = int(min(255, max(lo + 26, 1.42 * med)))
         fused_edges = cv2.bitwise_or(fused_edges, cv2.Canny(ch_u8, lo, hi))
     fused_edges = cv2.dilate(fused_edges, cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3)), iterations=2)
     fused_edges = cv2.morphologyEx(
@@ -1217,20 +1421,19 @@ def detect_document_corners(
     _, otsu_l_bi = cv2.threshold(lab_bi[:, :, 0].astype(np.uint8), 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
     _, otsu_s = cv2.threshold(sat_bi, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
 
-    # Phân tách theo khoảng cách màu so với viền ngoài 3%
-    ring = np.zeros((sh, sw), dtype=bool)
-    ry, rx = max(2, int(sh * 0.03)), max(2, int(sw * 0.03))
-    ring[:ry, :] = True
-    ring[-ry:, :] = True
-    ring[:, :rx] = True
-    ring[:, -rx:] = True
-    ring_med = np.median(lab_bi[ring], axis=0)
-    dist_ring = np.linalg.norm(lab_bi - ring_med[None, None, :], axis=2)
-    ring_d = dist_ring[ring]
-    thr_ring = max(float(tolerance) * 0.85, float(np.median(ring_d)) + 2.5 * float(np.median(np.abs(ring_d - np.median(ring_d)))) + 6.0)
-    ring_fg = (dist_ring > thr_ring).astype(np.uint8) * 255
-    ring_fg = cv2.morphologyEx(ring_fg, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (11, 11)), iterations=2)
-    ring_fg = cv2.morphologyEx(ring_fg, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7)), iterations=1)
+    # Tách tiền cảnh theo bản đồ khoảng cách nền 4 viền (cả ngưỡng theo tolerance lẫn Otsu tự động)
+    tol_f = float(np.clip(tolerance, 6, 80))
+    thr_ring = max(tol_f * 0.78, bg_ring_thr + 5.5)
+    k_c11 = cv2.getStructuringElement(cv2.MORPH_RECT, (11, 11))
+    k_o7 = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7))
+    ring_fg = (bg_dist_map > thr_ring).astype(np.uint8) * 255
+    ring_fg = cv2.morphologyEx(ring_fg, cv2.MORPH_CLOSE, k_c11, iterations=2)
+    ring_fg = cv2.morphologyEx(ring_fg, cv2.MORPH_OPEN, k_o7, iterations=1)
+
+    bg_dist_u8 = np.clip(bg_dist_map * 2.5, 0, 255).astype(np.uint8)
+    _, ring_otsu = cv2.threshold(bg_dist_u8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    ring_otsu = cv2.morphologyEx(ring_otsu, cv2.MORPH_CLOSE, k_c11, iterations=2)
+    ring_otsu = cv2.morphologyEx(ring_otsu, cv2.MORPH_OPEN, k_o7, iterations=1)
 
     for binary_map, tag in (
         (fused_edges, "edges"),
@@ -1238,6 +1441,7 @@ def detect_document_corners(
         (otsu_l_bi, "otsu_dark"),
         (otsu_s, "otsu_sat"),
         (ring_fg, "ring_dist"),
+        (ring_otsu, "ring_otsu"),
     ):
         cnts, _ = cv2.findContours(binary_map, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         cnts = sorted(cnts, key=cv2.contourArea, reverse=True)[:5]
@@ -1246,7 +1450,7 @@ def detect_document_corners(
                 candidates.append((q, tag))
 
     # Thêm ứng viên viền phẳng cho ảnh scan / chụp màn hình
-    prof_box = _detect_profile_margins(small, tol=float(tolerance))
+    prof_box = _detect_profile_margins(small, tol=tol_f)
     if prof_box is not None:
         l, t, r, b = prof_box
         rect_q = np.array([[l, t], [r, t], [r, b], [l, b]], dtype=np.float32)
@@ -1259,41 +1463,47 @@ def detect_document_corners(
     # Khử trùng lặp ứng viên để chấm điểm công bằng & nhanh
     candidates = _deduplicate_quads(candidates, dist_tol=9.0)
 
-    # Thu gọn mặt nạ GrabCut về ~120px để tính IoU nhanh gấp 20 lần
-    gc_mask_small = None
-    if gc_mask is not None:
-        gs = min(1.0, 120.0 / max(sh, sw))
-        gc_mask_small = cv2.resize(
-            gc_mask,
-            (max(24, int(round(sw * gs))), max(24, int(round(sh * gs)))),
-            interpolation=cv2.INTER_NEAREST,
-        )
+    # Thu gọn mặt nạ GrabCut & bản đồ khoảng cách nền về ~120px để chấm điểm siêu nhanh
+    gs = min(1.0, 120.0 / max(sh, sw))
+    gw_s = max(24, int(round(sw * gs)))
+    gh_s = max(24, int(round(sh * gs)))
+    gc_mask_small = (
+        cv2.resize(gc_mask, (gw_s, gh_s), interpolation=cv2.INTER_NEAREST)
+        if gc_mask is not None
+        else None
+    )
+    bg_dist_small = cv2.resize(bg_dist_map, (gw_s, gh_s), interpolation=cv2.INTER_AREA)
 
-    # Tầng 5: Chấm điểm nhanh tất cả ứng viên (n_samples=24), sau đó chấm kỹ Top 6 (n_samples=44)
+    # Tầng 5: Chấm điểm nhanh tất cả ứng viên (n_samples=20), sau đó chấm kỹ Top 8 (n_samples=44)
     scored: List[Tuple[float, np.ndarray, str]] = []
     for q, tag in candidates:
-        sc = _score_document_quad(q, grad_stack, lab_bi, gc_mask_small, n_samples=24)
+        sc = _score_document_quad(q, grad_stack, lab_bi, gc_mask_small, bg_dist_small=bg_dist_small, n_samples=20)
         scored.append((sc, q, tag))
     scored.sort(key=lambda item: item[0], reverse=True)
 
     best_quad: Optional[np.ndarray] = None
     best_score = 0.0
     best_tag = ""
-    for _, q, tag in scored[:6]:
-        sc = _score_document_quad(q, grad_stack, lab_bi, gc_mask_small, n_samples=44)
+    for _, q, tag in scored[:8]:
+        sc = _score_document_quad(q, grad_stack, lab_bi, gc_mask_small, bg_dist_small=bg_dist_small, n_samples=44)
         if sc > best_score:
             best_score = sc
             best_quad = q
             best_tag = tag
 
-    if best_quad is None or best_score < 0.56:
+    # Điều chỉnh nhẹ ngưỡng chấp nhận theo thanh trượt Độ nhạy mép (tolerance)
+    # tolerance nhỏ (nhạy hơn) -> hạ nhẹ ngưỡng để bắt mép mờ; tolerance lớn (chặt hơn) -> nâng nhẹ ngưỡng
+    min_accept = float(np.clip(0.55 + (tol_f - 24.0) * 0.0018, 0.50, 0.62))
+    if best_quad is None or best_score < min_accept:
         return None, float(best_score), ""
 
-    # Tầng 6: Tinh chỉnh bám khít từng pixel mép giấy (trừ khi đã là viền phẳng chuẩn)
+    # Tầng 6: Tinh chỉnh bám khít từng cạnh (±10px + góc ±1.8° + sub-pixel)
     if best_tag != "borders":
         refined = _refine_quad_edges(best_quad, grad_stack, lab_bi)
-        refined_score = _score_document_quad(refined, grad_stack, lab_bi, gc_mask_small, n_samples=44)
-        if refined_score >= best_score - 0.015:
+        refined_score = _score_document_quad(
+            refined, grad_stack, lab_bi, gc_mask_small, bg_dist_small=bg_dist_small, n_samples=44
+        )
+        if refined_score >= best_score - 0.02:
             best_quad = refined
             best_score = max(best_score, refined_score)
 
@@ -1305,8 +1515,53 @@ def detect_document_corners(
     return _order_quad_points(orig_quad), float(min(1.0, best_score)), best_tag
 
 
+def _estimate_perspective_aspect_ratio(pts: np.ndarray, img_w: int, img_h: int) -> Optional[float]:
+    """Khôi phục tỷ lệ khung hình thực tế (W/H) của tờ giấy chụp nghiêng theo công thức Zhang & He (2004).
+
+    Tránh tình trạng trang A4/thẻ bị nén lùn khi chụp nghiêng góc lớn bằng điện thoại.
+    """
+    tl, tr, br, bl = pts
+    u0, v0 = img_w * 0.5, img_h * 0.5
+    m1 = np.array([tl[0] - u0, tl[1] - v0, 1.0], dtype=np.float64)
+    m2 = np.array([tr[0] - u0, tr[1] - v0, 1.0], dtype=np.float64)
+    m3 = np.array([bl[0] - u0, bl[1] - v0, 1.0], dtype=np.float64)
+    m4 = np.array([br[0] - u0, br[1] - v0, 1.0], dtype=np.float64)
+
+    c14 = np.cross(m1, m4)
+    c24 = np.cross(m2, m4)
+    c34 = np.cross(m3, m4)
+    d2 = float(np.dot(c24, m3))
+    d3 = float(np.dot(c34, m2))
+    if abs(d2) < 1e-6 or abs(d3) < 1e-6:
+        return None
+
+    k2 = float(np.dot(c14, m3)) / d2
+    k3 = float(np.dot(c14, m2)) / d3
+    n2 = k2 * m2 - m1
+    n3 = k3 * m3 - m1
+
+    denom = float(n2[2] * n3[2])
+    if abs(denom) < 1e-7:
+        return None
+
+    f2 = -float(n2[0] * n3[0] + n2[1] * n3[1]) / denom
+    max_dim = float(max(img_w, img_h))
+    if not (0.35 * max_dim) ** 2 <= f2 <= (6.5 * max_dim) ** 2:
+        return None
+
+    num_r = float(n2[0] ** 2 + n2[1] ** 2 + f2 * (n2[2] ** 2))
+    den_r = float(n3[0] ** 2 + n3[1] ** 2 + f2 * (n3[2] ** 2))
+    if num_r <= 1e-6 or den_r <= 1e-6:
+        return None
+
+    ratio = float(np.sqrt(num_r / den_r))
+    if not (0.25 <= ratio <= 4.0):
+        return None
+    return ratio
+
+
 def warp_quad(img: Image.Image, quad: Sequence[Sequence[float]]) -> Image.Image:
-    """Nắn phẳng ảnh theo đúng 4 góc [TL, TR, BR, BL] do tự động phát hiện hoặc người dùng kéo chọn."""
+    """Nắn phẳng ảnh theo đúng 4 góc [TL, TR, BR, BL] với khôi phục tỷ lệ phối cảnh tự nhiên."""
     bgr = pil_to_bgr(img)
     h, w = bgr.shape[:2]
     pts = _order_quad_points(np.array(quad, dtype=np.float32))
@@ -1328,18 +1583,38 @@ def warp_quad(img: Image.Image, quad: Sequence[Sequence[float]]) -> Image.Image:
 
     width_top = float(np.linalg.norm(tr - tl))
     width_bot = float(np.linalg.norm(br - bl))
-    max_w = max(20, int(round(max(width_top, width_bot))))
+    max_w = max(20.0, max(width_top, width_bot))
 
     height_right = float(np.linalg.norm(tr - br))
     height_left = float(np.linalg.norm(tl - bl))
-    max_h = max(20, int(round(max(height_right, height_left))))
+    max_h = max(20.0, max(height_right, height_left))
+
+    # Nếu có phối cảnh nghiêng mạnh (2 cạnh đối chênh > 15%), khôi phục tỷ lệ thực tránh bị nén lùn
+    w_taper = min(width_top, width_bot) / max(1.0, max(width_top, width_bot))
+    h_taper = min(height_left, height_right) / max(1.0, max(height_left, height_right))
+    min_taper = min(w_taper, h_taper)
+    if min_taper < 0.85:
+        est_ratio = _estimate_perspective_aspect_ratio(pts, w, h)
+        if est_ratio is not None:
+            raw_ratio = max_w / max_h
+            # Pha trộn mượt theo mức độ nghiêng và giới hạn an toàn trong [0.85, 1.25]× tỷ lệ trực tiếp
+            blend = float(np.clip((0.85 - min_taper) / 0.25, 0.2, 1.0))
+            clamped_est = float(np.clip(est_ratio, raw_ratio * 0.85, raw_ratio * 1.25))
+            adj_ratio = raw_ratio * (1.0 - blend) + clamped_est * blend
+            if adj_ratio < raw_ratio:
+                max_h = max_w / adj_ratio
+            else:
+                max_w = max_h * adj_ratio
+
+    out_w = max(20, int(round(max_w)))
+    out_h = max(20, int(round(max_h)))
 
     dst = np.array(
         [
             [0, 0],
-            [max_w - 1, 0],
-            [max_w - 1, max_h - 1],
-            [0, max_h - 1],
+            [out_w - 1, 0],
+            [out_w - 1, out_h - 1],
+            [0, out_h - 1],
         ],
         dtype=np.float32,
     )
@@ -1347,7 +1622,7 @@ def warp_quad(img: Image.Image, quad: Sequence[Sequence[float]]) -> Image.Image:
     warped = cv2.warpPerspective(
         bgr,
         matrix,
-        (max_w, max_h),
+        (out_w, out_h),
         flags=cv2.INTER_CUBIC,
         borderMode=cv2.BORDER_REPLICATE,
     )

@@ -353,54 +353,6 @@ html.native-macos body {
   width: 100%;
 }
 
-/* Segmented Control (Safari Style) */
-.segmented-shell {
-  padding: 3px;
-}
-
-.segmented {
-  position: relative;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  align-items: center;
-}
-
-.seg-thumb {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 50%;
-  border-radius: 999px;
-  background: var(--control-active-bg);
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.7);
-  transition: transform 0.28s var(--ease-spring);
-}
-
-.segmented[data-active="pdf"] .seg-thumb {
-  transform: translateX(100%);
-}
-
-.seg-btn {
-  position: relative;
-  z-index: 1;
-  height: 30px;
-  padding: 0 18px;
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 400;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: color 0.2s ease;
-}
-
-.seg-btn.active {
-  color: var(--text-primary);
-}
-
 /* Center Safari Title Pill */
 .title-pill {
   padding: 0 16px;
@@ -1070,7 +1022,7 @@ html[data-theme="dark"] .ctx-menu {
   max-width: 560px;
 }
 
-/* Hộp thoại Print to ... (In trực tiếp ra máy in hoặc Lưu file PDF) */
+/* Hộp thoại Print (In trực tiếp ra máy in hoặc Lưu file PDF) */
 .print-to-modal {
   max-width: 460px;
 }
@@ -1728,40 +1680,82 @@ html[data-theme="dark"] .viewer-wrap.apple-photos-single {
 }
 
 .stage-image.swipe-in-next {
-  animation: stageSlideNext 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: stageSlideNext 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .stage-image.swipe-in-prev {
-  animation: stageSlidePrev 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: stageSlidePrev 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.stage-image.pdf-page-in-down {
+  animation: pdfSlideDown 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.stage-image.pdf-page-in-up {
+  animation: pdfSlideUp 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .stage-image.swipe-bounce-left {
-  animation: stageBounceLeft 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: stageBounceLeft 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .stage-image.swipe-bounce-right {
-  animation: stageBounceRight 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: stageBounceRight 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.stage-image.pdf-bounce-up {
+  animation: pdfBounceUp 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.stage-image.pdf-bounce-down {
+  animation: pdfBounceDown 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.stage-image.pdf-loading {
+  opacity: 0.72;
 }
 
 @keyframes stageSlideNext {
-  from { opacity: 0.25; transform: translate3d(52px, 0, 0) scale(0.97); }
+  from { opacity: 0.32; transform: translate3d(44px, 0, 0) scale(0.982); }
   to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 
 @keyframes stageSlidePrev {
-  from { opacity: 0.25; transform: translate3d(-52px, 0, 0) scale(0.97); }
+  from { opacity: 0.32; transform: translate3d(-44px, 0, 0) scale(0.982); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes pdfSlideDown {
+  from { opacity: 0.32; transform: translate3d(0, 38px, 0) scale(0.982); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes pdfSlideUp {
+  from { opacity: 0.32; transform: translate3d(0, -38px, 0) scale(0.982); }
   to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 
 @keyframes stageBounceLeft {
   0% { transform: translate3d(0, 0, 0); }
-  40% { transform: translate3d(-22px, 0, 0); }
+  40% { transform: translate3d(-20px, 0, 0); }
   100% { transform: translate3d(0, 0, 0); }
 }
 
 @keyframes stageBounceRight {
   0% { transform: translate3d(0, 0, 0); }
-  40% { transform: translate3d(22px, 0, 0); }
+  40% { transform: translate3d(20px, 0, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes pdfBounceUp {
+  0% { transform: translate3d(0, 0, 0); }
+  40% { transform: translate3d(0, -18px, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes pdfBounceDown {
+  0% { transform: translate3d(0, 0, 0); }
+  40% { transform: translate3d(0, 18px, 0); }
   100% { transform: translate3d(0, 0, 0); }
 }
 
@@ -2435,7 +2429,6 @@ select,
 .win-menu-btn,
 .ctx-item,
 .pill-btn,
-.seg-btn,
 .soft-btn,
 .mini-seg-btn,
 .mac-select,
@@ -3019,10 +3012,6 @@ html.native-macos .main-column.sidebar-hidden .topbar {
   justify-self: start;
 }
 
-.topbar .topbar-right {
-  justify-self: end;
-}
-
 /* Viên thuốc & nút tròn trắng sắc nét đúng chất ảnh mẫu Apple Photos macOS 27 */
 .glass-capsule,
 html.native-macos .glass-capsule {
@@ -3245,15 +3234,15 @@ html.native-macos .floating-panel.pdf-order-sidebar {
   display: none;
 }
 
-.topbar-mid-group .segmented-shell {
+.pdf-back-pill {
   height: 32px;
-  padding: 2px;
+  padding: 0 13px;
+  font-size: 12.5px;
+  color: var(--text-primary);
 }
 
-.topbar-mid-group .seg-btn {
-  height: 26px;
-  padding: 0 12px;
-  font-size: 12.5px;
+.pdf-back-pill.hidden {
+  display: none !important;
 }
 
 .topbar-right-group {
@@ -3726,14 +3715,6 @@ html[data-theme="dark"] .search-popover .ft-section-title {
 }
 
 .folder-sidebar .ft-row.active {
-  font-weight: 600;
-}
-
-.seg-btn {
-  font-weight: 500;
-}
-
-.seg-btn.active {
   font-weight: 600;
 }
 

@@ -647,6 +647,9 @@ class StudioState:
         self.client_connected: bool = False
         # Bộ nhớ đệm ảnh thu nhỏ giới hạn (tối đa 48 ảnh × ~18 KB ≈ < 1 MB RAM)
         self._thumb_cache: "OrderedDict[Tuple[str, str, int, int], bytes]" = OrderedDict()
+        # Bộ nhớ đệm trang xem trước ghép ảnh (giúp cuộn trang tức thì < 1ms, không lag)
+        self._pdf_preview_cache: "OrderedDict[Tuple, bytes]" = OrderedDict()
+        self._pdf_thumb_cache: "OrderedDict[Tuple[str, int], Image.Image]" = OrderedDict()
         # Công việc in & thư mục chia sẻ tạm thời (tự dọn khi thoát app)
         self._print_jobs: Dict[str, Dict[str, Any]] = {}
         self._share_temp_dirs: List[str] = []
@@ -671,6 +674,9 @@ class StudioState:
             self._fs_undo_dir = None
             self.fs_undo_stack.clear()
             self.fs_redo_stack.clear()
+            self._thumb_cache.clear()
+            self._pdf_preview_cache.clear()
+            self._pdf_thumb_cache.clear()
         for job in jobs:
             p = job.get("pdfPath")
             if p and os.path.isfile(p):
@@ -1013,9 +1019,15 @@ class StudioState:
         with self.lock:
             if doc_id is None:
                 self._thumb_cache.clear()
+                self._pdf_preview_cache.clear()
+                self._pdf_thumb_cache.clear()
             else:
                 for key in [k for k in self._thumb_cache if k[0] == doc_id]:
                     self._thumb_cache.pop(key, None)
+                for key in [k for k in self._pdf_thumb_cache if k[0] == doc_id]:
+                    self._pdf_thumb_cache.pop(key, None)
+                for key in [k for k in self._pdf_preview_cache if any(sig[0] == doc_id for sig in key[0])]:
+                    self._pdf_preview_cache.pop(key, None)
 
     def get_doc_by_id(self, doc_id: str) -> Optional[ImageDocument]:
         for d in self.documents:
@@ -1407,6 +1419,8 @@ class StudioState:
                     old.dispose()
                 self.documents.clear()
                 self._thumb_cache.clear()
+                self._pdf_preview_cache.clear()
+                self._pdf_thumb_cache.clear()
                 self.selected_index = -1
             first_new = len(self.documents)
             for doc, did_crop in ingested:
@@ -1452,6 +1466,8 @@ class StudioState:
                 self.documents = new_docs
                 self._trash_meta_by_doc_id = meta_map
                 self._thumb_cache.clear()
+                self._pdf_preview_cache.clear()
+                self._pdf_thumb_cache.clear()
                 self.current_folder = TRASH_VIRTUAL_PATH
                 self.selected_index = 0 if new_docs else -1
             gc.collect()
@@ -1512,6 +1528,8 @@ class StudioState:
                 old.dispose()
             self.documents = new_docs
             self._thumb_cache.clear()
+            self._pdf_preview_cache.clear()
+            self._pdf_thumb_cache.clear()
             self.current_folder = abs_dir
             self.selected_index = 0 if new_docs else -1
 
@@ -1565,6 +1583,8 @@ class StudioState:
                     old.dispose()
                 self.documents.clear()
                 self._thumb_cache.clear()
+                self._pdf_preview_cache.clear()
+                self._pdf_thumb_cache.clear()
                 self.selected_index = -1
             first_new = len(self.documents)
             for doc, did_crop in ingested:
@@ -4014,8 +4034,8 @@ def create_server(
                     doc_ids = payload.get("docIds") or []
                     with studio.lock:
                         if doc_ids:
-                            id_set = {str(i) for i in doc_ids}
-                            selected_docs = [d for d in studio.documents if d.doc_id in id_set]
+                            doc_map = {d.doc_id: d for d in studio.documents}
+                            selected_docs = [doc_map[str(i)] for i in doc_ids if str(i) in doc_map]
                         else:
                             selected_docs = list(studio.documents)
                     total_imgs = len(selected_docs)
@@ -4026,23 +4046,74 @@ def create_server(
                     total_pages = get_total_pages(total_imgs, cfg.images_per_page)
                     page_idx = max(0, min(page_idx, total_pages - 1))
                     start = page_idx * cfg.images_per_page
-                    # Chỉ giải mã đúng số ảnh nằm trên trang đang xem trước (1–6 ảnh thay vì toàn bộ!)
-                    chunk = []
-                    for d in selected_docs[start : start + cfg.images_per_page]:
-                        im = d.current
-                        if max(im.size) > 1400:
-                            im.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
-                        chunk.append(im)
-                    rendered = render_pdf_page(
-                        chunk,
-                        config=cfg,
-                        page_index=page_idx,
-                        total_pages=total_pages,
-                        override_dpi=110,
+                    page_docs = selected_docs[start : start + cfg.images_per_page]
+                    page_sigs = tuple((d.doc_id, d.version) for d in page_docs)
+                    cfg_sig = (
+                        cfg.images_per_page,
+                        cfg.page_size,
+                        cfg.orientation,
+                        round(cfg.margin_mm, 2),
+                        round(cfg.spacing_mm, 2),
+                        cfg.fit_mode,
+                        bool(cfg.auto_rotate_cell),
+                        bool(cfg.draw_border),
+                        bool(cfg.show_page_numbers),
+                        page_idx,
+                        total_pages,
                     )
-                    del chunk
-                    raw = _encode_image_bytes(rendered, fmt="JPEG", quality=86)
-                    del rendered
+                    cache_key = (page_sigs, cfg_sig)
+
+                    raw: Optional[bytes] = None
+                    with studio.lock:
+                        cached_raw = studio._pdf_preview_cache.get(cache_key)
+                        if cached_raw is not None:
+                            studio._pdf_preview_cache.move_to_end(cache_key)
+                            raw = cached_raw
+
+                    if raw is None:
+                        # Chỉ giải mã đúng số ảnh trên trang (dùng bản xem trước thu gọn & LRU cache 1100px để cực nhanh)
+                        chunk: List[Image.Image] = []
+                        for d in page_docs:
+                            tkey = (d.doc_id, d.version)
+                            with studio.lock:
+                                cached_im = studio._pdf_thumb_cache.get(tkey)
+                                if cached_im is not None:
+                                    studio._pdf_thumb_cache.move_to_end(tkey)
+                            if cached_im is None:
+                                if not d.dirty and d.file_path and os.path.isfile(d.file_path):
+                                    try:
+                                        cached_im = load_image(d.file_path, max_dim=1100)
+                                    except Exception:
+                                        cached_im = None
+                                if cached_im is None:
+                                    im = d.current
+                                    if max(im.size) > 1100:
+                                        im = im.copy()
+                                        im.thumbnail((1100, 1100), Image.Resampling.BILINEAR)
+                                    cached_im = im
+                                with studio.lock:
+                                    studio._pdf_thumb_cache[tkey] = cached_im
+                                    studio._pdf_thumb_cache.move_to_end(tkey)
+                                    while len(studio._pdf_thumb_cache) > 48:
+                                        studio._pdf_thumb_cache.popitem(last=False)
+                            chunk.append(cached_im)
+
+                        rendered = render_pdf_page(
+                            chunk,
+                            config=cfg,
+                            page_index=page_idx,
+                            total_pages=total_pages,
+                            override_dpi=100,
+                        )
+                        del chunk
+                        raw = _encode_image_bytes(rendered, fmt="JPEG", quality=84)
+                        del rendered
+                        with studio.lock:
+                            studio._pdf_preview_cache[cache_key] = raw
+                            studio._pdf_preview_cache.move_to_end(cache_key)
+                            while len(studio._pdf_preview_cache) > 36:
+                                studio._pdf_preview_cache.popitem(last=False)
+
                     b64 = base64.b64encode(raw).decode("ascii")
                     self._send_json(
                         {
@@ -4842,7 +4913,7 @@ def create_server(
                                         winreg.SetValueEx(k, e, 0, winreg.REG_SZ, "")
                                 with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\PicCrop\Capabilities") as k:
                                     winreg.SetValueEx(k, "ApplicationName", 0, winreg.REG_SZ, __app_name__)
-                                    winreg.SetValueEx(k, "ApplicationDescription", 0, winreg.REG_SZ, "Crop ảnh tự động, tối ưu tài liệu và ghép ảnh / Print to ... offline")
+                                    winreg.SetValueEx(k, "ApplicationDescription", 0, winreg.REG_SZ, "Crop ảnh tự động, tối ưu tài liệu và ghép ảnh / Print offline")
                                 with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\PicCrop\Capabilities\FileAssociations") as k:
                                     for e in exts:
                                         winreg.SetValueEx(k, e, 0, winreg.REG_SZ, "PicCrop.Image")

@@ -140,6 +140,7 @@ def render_pdf_page(
 
     canvas = Image.new("RGB", (page_w, page_h), config.background_color)
     draw = ImageDraw.Draw(canvas)
+    resample = Image.Resampling.BILINEAR if (override_dpi is not None and override_dpi <= 120) else Image.Resampling.LANCZOS
 
     max_slots = cols * rows
     for slot_idx, raw_img in enumerate(page_images[:max_slots]):
@@ -153,6 +154,8 @@ def render_pdf_page(
             bg = Image.new("RGB", raw_img.size, config.background_color)
             bg.paste(raw_img, mask=raw_img.split()[3])
             img = bg
+        elif raw_img.mode == "RGB":
+            img = raw_img
         else:
             img = raw_img.convert("RGB")
         iw, ih = img.size
@@ -169,7 +172,7 @@ def render_pdf_page(
             fitted = ImageOps.fit(
                 img,
                 (cell_w, cell_h),
-                method=Image.Resampling.LANCZOS,
+                method=resample,
                 centering=(0.5, 0.5),
             )
             paste_x, paste_y = cell_x, cell_y
@@ -179,7 +182,7 @@ def render_pdf_page(
             scale = min(cell_w / max(1, iw), cell_h / max(1, ih))
             paste_w = max(1, int(round(iw * scale)))
             paste_h = max(1, int(round(ih * scale)))
-            fitted = img.resize((paste_w, paste_h), Image.Resampling.LANCZOS)
+            fitted = img.resize((paste_w, paste_h), resample)
             paste_x = cell_x + (cell_w - paste_w) // 2
             paste_y = cell_y + (cell_h - paste_h) // 2
 

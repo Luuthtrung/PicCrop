@@ -128,7 +128,7 @@
     btnUndo: $("btnUndo"),
     btnRedo: $("btnRedo"),
     btnShareTopbar: $("btnShareTopbar"),
-    modeSegmented: $("modeSegmented"),
+    btnExitPdfMode: $("btnExitPdfMode"),
     emptyState: $("emptyState"),
     gridWrap: $("gridWrap"),
     gridMarquee: $("gridMarquee"),
@@ -892,6 +892,11 @@
   }
 
   function updateLivePreviewTransform() {
+    if (state.mode === "pdf") {
+      el.stageImage.style.transform = `translate3d(${state.panX}px, ${state.panY}px, 0) scale(${state.zoom})`;
+      el.stageImage.style.filter = "none";
+      return;
+    }
     const angle = parseFloat(el.rngAngle.value) || 0;
     const b = parseFloat(el.rngBright.value) || 1;
     const c = parseFloat(el.rngContrast.value) || 1;
@@ -910,8 +915,10 @@
     hideContextMenu();
     if (state.quadCrop.active) exitQuadCropMode();
     if (state.mode === "pdf") {
-      // Giải phóng ngay chuỗi ảnh xem trước khỏi RAM khi rời chế độ Ghép ảnh
+      // Giải phóng ngay chuỗi ảnh xem trước & cache khỏi RAM khi rời chế độ Ghép ảnh
       state.pdf.previewDataUrl = null;
+      clearPdfPreviewCache();
+      el.stageImage.classList.remove("pdf-loading");
       el.stageImage.removeAttribute("src");
     }
     const prevMode = state.mode;
@@ -1083,10 +1090,9 @@
       b.title = isActive ? "Bấm thêm lần nữa để hủy chế độ tài liệu" : "Bấm để chọn chế độ tài liệu";
     });
 
-    el.modeSegmented.setAttribute("data-active", state.mode);
-    el.modeSegmented.querySelectorAll(".seg-btn").forEach((b) => {
-      b.classList.toggle("active", b.dataset.mode === state.mode);
-    });
+    if (el.btnExitPdfMode) {
+      el.btnExitPdfMode.classList.toggle("hidden", state.mode !== "pdf");
+    }
     el.editInspectorBody.classList.toggle("hidden", state.mode !== "edit");
     el.pdfInspectorBody.classList.toggle("hidden", state.mode !== "pdf");
 
@@ -1939,8 +1945,17 @@
   function playStageSwipeEffect(className) {
     const img = el.stageImage;
     if (!img) return;
-    img.classList.remove("swipe-in-next", "swipe-in-prev", "swipe-bounce-left", "swipe-bounce-right");
-    // Force reflow để animation chạy lại mượt mà khi vuốt liên tiếp
+    img.classList.remove(
+      "swipe-in-next",
+      "swipe-in-prev",
+      "swipe-bounce-left",
+      "swipe-bounce-right",
+      "pdf-page-in-down",
+      "pdf-page-in-up",
+      "pdf-bounce-up",
+      "pdf-bounce-down"
+    );
+    // Force reflow để animation chạy lại mượt mà khi vuốt / cuộn liên tiếp
     void img.offsetWidth;
     img.classList.add(className);
   }
@@ -2368,7 +2383,7 @@
   }
 
   // ------------------------------------------------------------------
-  // Các thao tác Chỉnh sửa, Lưu & Ghép ảnh / Print to ...
+  // Các thao tác Chỉnh sửa, Lưu & Ghép ảnh / Print
   // ------------------------------------------------------------------
 
   async function runEdit(op, extra = {}, busyText = "") {
@@ -2431,15 +2446,61 @@
     applyServerState(data, true);
   }
 
-  async function refreshPdfPreview() {
-    const targets = getPdfTargetDocs();
-    if (!targets.length) {
-      state.pdf.previewDataUrl = null;
-      state.pdf.totalPages = 0;
-      renderAll();
-      return;
+  // Bộ nhớ đệm xem trước từng trang PDF phía client + nạp trước trang kề (cuộn trang 0ms mượt mà)
+  const pdfPreviewCache = new Map();
+  const pdfPreviewInFlight = new Map();
+  let pdfPreviewRequestSeq = 0;
+
+  function clearPdfPreviewCache() {
+    pdfPreviewCache.clear();
+    pdfPreviewInFlight.clear();
+    pdfPreviewRequestSeq++;
+  }
+
+  function getPdfLayoutSignature(targets) {
+    const docSig = targets.map((d) => `${d.id}:${d.version}`).join(",");
+    return [
+      state.pdf.imagesPerPage,
+      state.pdf.pageSize,
+      state.pdf.orientation,
+      state.pdf.marginMm,
+      state.pdf.spacingMm,
+      state.pdf.fitMode,
+      state.pdf.autoRotateCell ? 1 : 0,
+      state.pdf.drawBorder ? 1 : 0,
+      state.pdf.showPageNumbers ? 1 : 0,
+      docSig,
+    ].join("|");
+  }
+
+  function preDecodeImageUrl(dataUrl) {
+    if (!dataUrl) return Promise.resolve();
+    const img = new Image();
+    img.decoding = "async";
+    img.src = dataUrl;
+    if (typeof img.decode === "function") {
+      return img.decode().catch(() => {});
     }
-    const res = await api("/api/pdf/preview", {
+    return new Promise((resolve) => {
+      img.onload = resolve;
+      img.onerror = resolve;
+    });
+  }
+
+  function fetchPdfPreviewPageCached(targets, pageIdx) {
+    const layoutSig = getPdfLayoutSignature(targets);
+    const cacheKey = `${layoutSig}#${pageIdx}`;
+    const hit = pdfPreviewCache.get(cacheKey);
+    if (hit) {
+      // Đưa lên cuối Map để duy trì LRU
+      pdfPreviewCache.delete(cacheKey);
+      pdfPreviewCache.set(cacheKey, hit);
+      return Promise.resolve(hit);
+    }
+    const pending = pdfPreviewInFlight.get(cacheKey);
+    if (pending) return pending;
+
+    const payload = {
       docIds: getPdfDocIdsPayload(),
       imagesPerPage: state.pdf.imagesPerPage,
       pageSize: state.pdf.pageSize,
@@ -2451,12 +2512,170 @@
       autoRotateCell: state.pdf.autoRotateCell,
       drawBorder: state.pdf.drawBorder,
       showPageNumbers: state.pdf.showPageNumbers,
-      pageIndex: state.pdf.pageIndex,
-    });
-    state.pdf.totalPages = res.totalPages;
-    state.pdf.pageIndex = res.pageIndex;
-    state.pdf.previewDataUrl = res.imageDataUrl;
-    renderAll();
+      pageIndex: pageIdx,
+    };
+
+    const task = fetch("/api/pdf/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })
+      .then(async (resp) => {
+        const res = await resp.json();
+        if (!resp.ok) throw new Error(res.error || "Không tạo được bản xem trước trang");
+        await preDecodeImageUrl(res.imageDataUrl);
+        const entry = {
+          totalPages: res.totalPages,
+          pageIndex: res.pageIndex,
+          imageDataUrl: res.imageDataUrl,
+        };
+        pdfPreviewCache.set(cacheKey, entry);
+        if (pdfPreviewCache.size > 32) {
+          const oldest = pdfPreviewCache.keys().next().value;
+          if (oldest) pdfPreviewCache.delete(oldest);
+        }
+        return entry;
+      })
+      .finally(() => {
+        pdfPreviewInFlight.delete(cacheKey);
+      });
+
+    pdfPreviewInFlight.set(cacheKey, task);
+    return task;
+  }
+
+  function prefetchPdfAdjacentPages(targets, centerIdx, totalPages, reqSeq) {
+    if (state.mode !== "pdf" || totalPages <= 1) return;
+    const offsets = [1, -1, 2];
+    const queue = offsets
+      .map((d) => centerIdx + d)
+      .filter((p) => p >= 0 && p < totalPages);
+    if (!queue.length) return;
+
+    const runNext = (i) => {
+      if (i >= queue.length || state.mode !== "pdf" || reqSeq !== pdfPreviewRequestSeq) return;
+      const p = queue[i];
+      const layoutSig = getPdfLayoutSignature(targets);
+      const cacheKey = `${layoutSig}#${p}`;
+      if (pdfPreviewCache.has(cacheKey)) {
+        runNext(i + 1);
+        return;
+      }
+      fetchPdfPreviewPageCached(targets, p)
+        .catch(() => {})
+        .finally(() => {
+          if (state.mode === "pdf" && reqSeq === pdfPreviewRequestSeq) {
+            setTimeout(() => runNext(i + 1), 16);
+          }
+        });
+    };
+    setTimeout(() => runNext(0), 25);
+  }
+
+  function updatePdfPagerUIInstant(totalPages, curPage) {
+    state.pdf.totalPages = totalPages;
+    state.pdf.pageIndex = curPage;
+    if (el.pdfPageLabel) {
+      el.pdfPageLabel.textContent = totalPages > 0 ? `Trang ${curPage + 1} / ${totalPages}` : "0 trang";
+    }
+    if (el.btnPdfPrevPage) el.btnPdfPrevPage.disabled = totalPages === 0 || curPage <= 0;
+    if (el.btnPdfNextPage) el.btnPdfNextPage.disabled = totalPages === 0 || curPage >= totalPages - 1;
+  }
+
+  function playPdfPageTransition(animateDir, axis) {
+    if (!animateDir || state.mode !== "pdf") return;
+    if (axis === "x") {
+      playStageSwipeEffect(animateDir > 0 ? "swipe-in-next" : "swipe-in-prev");
+    } else {
+      playStageSwipeEffect(animateDir > 0 ? "pdf-page-in-down" : "pdf-page-in-up");
+    }
+  }
+
+  function stepPdfPreviewPage(dir, axis = "y") {
+    const targets = getPdfTargetDocs();
+    const total = Math.max(1, Math.ceil(targets.length / Math.max(1, state.pdf.imagesPerPage)));
+    const nextPage = state.pdf.pageIndex + dir;
+    if (nextPage >= 0 && nextPage < total) {
+      state.pdf.pageIndex = nextPage;
+      refreshPdfPreview(dir, axis);
+    } else {
+      if (axis === "x") {
+        playStageSwipeEffect(dir > 0 ? "swipe-bounce-left" : "swipe-bounce-right");
+      } else {
+        playStageSwipeEffect(dir > 0 ? "pdf-bounce-up" : "pdf-bounce-down");
+      }
+    }
+  }
+
+  async function refreshPdfPreview(animateDir = 0, axis = "y") {
+    const targets = getPdfTargetDocs();
+    if (!targets.length) {
+      state.pdf.previewDataUrl = null;
+      state.pdf.totalPages = 0;
+      state.pdf.pageIndex = 0;
+      el.stageImage.classList.remove("pdf-loading");
+      renderAll();
+      return;
+    }
+
+    const totalPages = Math.max(1, Math.ceil(targets.length / Math.max(1, state.pdf.imagesPerPage)));
+    const targetPage = Math.max(0, Math.min(state.pdf.pageIndex, totalPages - 1));
+    updatePdfPagerUIInstant(totalPages, targetPage);
+
+    const reqSeq = ++pdfPreviewRequestSeq;
+    const layoutSig = getPdfLayoutSignature(targets);
+    const cacheKey = `${layoutSig}#${targetPage}`;
+    const cached = pdfPreviewCache.get(cacheKey);
+
+    if (cached) {
+      pdfPreviewCache.delete(cacheKey);
+      pdfPreviewCache.set(cacheKey, cached);
+      state.pdf.totalPages = cached.totalPages;
+      state.pdf.pageIndex = cached.pageIndex;
+      state.pdf.previewDataUrl = cached.imageDataUrl;
+      el.stageImage.classList.remove("pdf-loading");
+      if (state.mode === "pdf") {
+        if (el.stageImage.getAttribute("src") !== cached.imageDataUrl) {
+          el.stageImage.src = cached.imageDataUrl;
+        }
+        el.stageImage.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
+        el.stageImage.style.filter = "none";
+        if (animateDir !== 0) {
+          playPdfPageTransition(animateDir, axis);
+        }
+        prefetchPdfAdjacentPages(targets, cached.pageIndex, cached.totalPages, reqSeq);
+      } else {
+        renderAll();
+      }
+      return;
+    }
+
+    let loadingTimer = setTimeout(() => {
+      if (reqSeq === pdfPreviewRequestSeq && state.mode === "pdf") {
+        el.stageImage.classList.add("pdf-loading");
+      }
+    }, 90);
+
+    try {
+      const res = await fetchPdfPreviewPageCached(targets, targetPage);
+      clearTimeout(loadingTimer);
+      if (reqSeq !== pdfPreviewRequestSeq || state.mode !== "pdf") return;
+      state.pdf.totalPages = res.totalPages;
+      state.pdf.pageIndex = res.pageIndex;
+      state.pdf.previewDataUrl = res.imageDataUrl;
+      el.stageImage.classList.remove("pdf-loading");
+      renderAll();
+      if (animateDir !== 0) {
+        playPdfPageTransition(animateDir, axis);
+      }
+      prefetchPdfAdjacentPages(targets, res.pageIndex, res.totalPages, reqSeq);
+    } catch (err) {
+      clearTimeout(loadingTimer);
+      if (reqSeq === pdfPreviewRequestSeq) {
+        el.stageImage.classList.remove("pdf-loading");
+        showToast(err.message || "Không tải được trang xem trước.");
+      }
+    }
   }
 
   function selectPdfLayout(n) {
@@ -2688,15 +2907,6 @@
     let pdfWheelUnlockTimer = null;
     let wheelPanTimer = null;
 
-    function stepPdfPreviewPage(dir) {
-      const total = Math.max(1, state.pdf.totalPages);
-      const nextPage = state.pdf.pageIndex + dir;
-      if (nextPage >= 0 && nextPage < total) {
-        state.pdf.pageIndex = nextPage;
-        refreshPdfPreview();
-      }
-    }
-
     function resetLiveSwipeDrag() {
       el.stageImage.classList.remove("swiping-live");
       updateLivePreviewTransform();
@@ -2744,11 +2954,12 @@
             pdfWheelLocked = false;
             pdfWheelAccumY = 0;
             pdfWheelPrevAbsY = 0;
-          }, 170);
+            if (canSwipePdf) resetLiveSwipeDrag();
+          }, 145);
 
           const now = performance.now();
           if (pdfWheelLocked) {
-            if (now - pdfWheelLastTriggerAt > 180 && absY >= 24 && absY >= pdfWheelPrevAbsY) {
+            if (now - pdfWheelLastTriggerAt > 155 && absY >= 20 && absY >= pdfWheelPrevAbsY) {
               pdfWheelLocked = false;
               pdfWheelAccumY = 0;
             } else {
@@ -2760,20 +2971,34 @@
           pdfWheelAccumY += e.deltaY;
           pdfWheelPrevAbsY = absY;
 
+          // Phản hồi kéo dọc trực tiếp mượt mà theo trackpad/chuột ở chế độ Ghép ảnh
+          if (canSwipePdf) {
+            const totalPdf = Math.max(1, state.pdf.totalPages);
+            const atEdge =
+              (pdfWheelAccumY > 0 && state.pdf.pageIndex >= totalPdf - 1) ||
+              (pdfWheelAccumY < 0 && state.pdf.pageIndex <= 0);
+            const maxShift = atEdge ? 14 : 30;
+            const visualShift = Math.max(-maxShift, Math.min(maxShift, -pdfWheelAccumY * (atEdge ? 0.3 : 0.6)));
+            el.stageImage.classList.add("swiping-live");
+            el.stageImage.style.transform = `translate3d(0px, ${visualShift}px, 0px) scale(${state.zoom})`;
+          }
+
           clearTimeout(pdfWheelResetTimer);
           pdfWheelResetTimer = setTimeout(() => {
             pdfWheelAccumY = 0;
-          }, 150);
+            if (canSwipePdf) resetLiveSwipeDrag();
+          }, 140);
 
-          if (Math.abs(pdfWheelAccumY) >= 40) {
+          if (Math.abs(pdfWheelAccumY) >= 34) {
             const dir = pdfWheelAccumY > 0 ? 1 : -1;
             pdfWheelAccumY = 0;
             pdfWheelLocked = true;
             pdfWheelLastTriggerAt = now;
+            el.stageImage.classList.remove("swiping-live");
             if (canSwipeSingle) {
               stepSelectedImage(dir, true);
             } else {
-              stepPdfPreviewPage(dir);
+              stepPdfPreviewPage(dir, "y");
             }
           }
           return;
@@ -2831,14 +3056,7 @@
             if (canSwipeSingle) {
               stepSelectedImage(dir, true);
             } else if (canSwipePdf) {
-              const total = Math.max(1, state.pdf.totalPages);
-              const nextPage = state.pdf.pageIndex + dir;
-              if (nextPage >= 0 && nextPage < total) {
-                state.pdf.pageIndex = nextPage;
-                refreshPdfPreview();
-              } else {
-                playStageSwipeEffect(dir > 0 ? "swipe-bounce-left" : "swipe-bounce-right");
-              }
+              stepPdfPreviewPage(dir, "x");
             }
           }
         }
@@ -3072,6 +3290,47 @@
       return;
     }
 
+    // Cảnh báo bắt buộc lưu ảnh trước khi chia sẻ nếu có ảnh đã chỉnh sửa nhưng chưa lưu
+    const dirtyTargets = targets.filter((d) => d.dirty);
+    if (dirtyTargets.length > 0) {
+      const preview = dirtyTargets
+        .slice(0, 3)
+        .map((d) => `"${d.name || "Ảnh"}"`)
+        .join(", ");
+      const more = dirtyTargets.length > 3 ? ` và ${dirtyTargets.length - 3} ảnh khác` : "";
+      const warnMsg =
+        dirtyTargets.length === 1
+          ? `Ảnh ${preview} đã chỉnh sửa nhưng chưa được lưu. Bạn cần lưu ảnh trước khi chia sẻ.`
+          : `Có ${dirtyTargets.length} ảnh đã chỉnh sửa nhưng chưa được lưu (${preview}${more}). Bạn cần lưu các ảnh này trước khi chia sẻ.`;
+      const shouldSave = await showConfirmModal(
+        "Cần lưu ảnh trước khi chia sẻ",
+        warnMsg,
+        dirtyTargets.length > 1 ? `Lưu ${dirtyTargets.length} ảnh & Chia sẻ` : "Lưu & Chia sẻ",
+        false
+      );
+      if (!shouldSave) return;
+      try {
+        const saveRes = await api(
+          "/api/save",
+          { targetIds: dirtyTargets.map((d) => d.id) },
+          dirtyTargets.length > 1 ? `Đang lưu ${dirtyTargets.length} ảnh…` : "Đang lưu ảnh…"
+        );
+        applyServerState(saveRes, true);
+        if (saveRes && saveRes.cancelled) return;
+        const stillDirty = targets.some((t) => {
+          const fresh = state.documents.find((d) => d.id === t.id);
+          return fresh && fresh.dirty;
+        });
+        if (stillDirty) {
+          showToast("Ảnh chưa được lưu nên đã hủy chia sẻ.");
+          return;
+        }
+      } catch (err) {
+        showToast(err.message || "Không thể lưu ảnh trước khi chia sẻ.");
+        return;
+      }
+    }
+
     try {
       const res = await api(
         "/api/prepare-share-files",
@@ -3250,7 +3509,7 @@
         },
         { sep: true },
         {
-          label: "Print to ...",
+          label: "Print",
           shortcut: "Ctrl+P",
           disabled: !hasDocs,
           action: () => {
@@ -3364,15 +3623,6 @@
 
     if (menuKey === "view") {
       return [
-        {
-          label: (state.mode === "edit" ? "✓ " : "") + "Chỉnh sửa ảnh",
-          action: () => switchMode("edit"),
-        },
-        {
-          label: (state.mode === "pdf" ? "✓ " : "") + "Ghép ảnh",
-          action: () => switchMode("pdf"),
-        },
-        { sep: true },
         {
           label: "Ẩn/Hiện thanh công cụ bên phải",
           shortcut: "Ctrl+\\",
@@ -6199,7 +6449,7 @@
     el.btnEmptyOpen.onclick = () => openFilesDialog(true);
     el.btnClearChecks.onclick = clearAllGridChecks;
 
-    // Cho phép thanh menu macOS gọi trực tiếp mở/thêm ảnh & Print to ...
+    // Cho phép thanh menu macOS gọi trực tiếp mở/thêm ảnh & Print
     window.__openFiles = (replace) => openFilesDialog(!!replace);
     window.__openExportPdf = () => {
       if (!state.documents.length) return;
@@ -6211,9 +6461,9 @@
 
     // Thanh trạng thái chỉ hiển thị tên file, kích thước file và kích cỡ ảnh (không sao chép đường dẫn)
 
-    el.modeSegmented.querySelectorAll(".seg-btn").forEach((btn) => {
-      btn.onclick = () => switchMode(btn.dataset.mode);
-    });
+    if (el.btnExitPdfMode) {
+      el.btnExitPdfMode.onclick = () => switchMode("edit");
+    }
 
     el.btnUndo.onclick = () => handleUndoAction();
     el.btnRedo.onclick = () => handleRedoAction();
@@ -6245,7 +6495,7 @@
       el.btnPermGrantPick.onclick = () => grantDriveOrFolderPermission();
     }
 
-    // Hộp thoại Print to ... (In trực tiếp ra máy in hoặc Lưu dưới dạng PDF)
+    // Hộp thoại Print (In trực tiếp ra máy in hoặc Lưu dưới dạng PDF)
     el.btnClosePrintTo.onclick = closePrintToModal;
     el.btnCancelPrintTo.onclick = closePrintToModal;
     el.printToModalBackdrop.onclick = (e) => {
@@ -6378,17 +6628,10 @@
     };
 
     el.btnPdfPrevPage.onclick = () => {
-      if (state.pdf.pageIndex > 0) {
-        state.pdf.pageIndex--;
-        refreshPdfPreview();
-      }
+      stepPdfPreviewPage(-1, "x");
     };
     el.btnPdfNextPage.onclick = () => {
-      const total = Math.max(1, state.pdf.totalPages);
-      if (state.pdf.pageIndex < total - 1) {
-        state.pdf.pageIndex++;
-        refreshPdfPreview();
-      }
+      stepPdfPreviewPage(1, "x");
     };
     el.segDpi.querySelectorAll(".mini-seg-btn").forEach((btn) => {
       btn.onclick = () => {
@@ -6407,12 +6650,12 @@
       state.pdf.marginMm = parseFloat(el.rngMargin.value);
       el.valMargin.textContent = `${state.pdf.marginMm} mm`;
     };
-    el.rngMargin.onchange = refreshPdfPreview;
+    el.rngMargin.onchange = () => refreshPdfPreview();
     el.rngSpacing.oninput = () => {
       state.pdf.spacingMm = parseFloat(el.rngSpacing.value);
       el.valSpacing.textContent = `${state.pdf.spacingMm} mm`;
     };
-    el.rngSpacing.onchange = refreshPdfPreview;
+    el.rngSpacing.onchange = () => refreshPdfPreview();
     el.chkAutoRotateCell.onchange = () => {
       state.pdf.autoRotateCell = el.chkAutoRotateCell.checked;
       refreshPdfPreview();
@@ -6642,6 +6885,9 @@
       } else if (e.key === "Escape" && state.quadCrop.active) {
         e.preventDefault();
         exitQuadCropMode();
+      } else if (e.key === "Escape" && state.mode === "pdf") {
+        e.preventDefault();
+        switchMode("edit");
       } else if (e.key === "Escape" && state.mode === "edit" && state.viewMode === "single") {
         e.preventDefault();
         exitSingleView();
@@ -6665,6 +6911,15 @@
             enterSingleView();
           }
         }
+      } else if (
+        (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "PageUp" || e.key === "PageDown") &&
+        state.mode === "pdf" &&
+        !inInput
+      ) {
+        e.preventDefault();
+        const isVert = e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "PageUp" || e.key === "PageDown";
+        const dir = e.key === "ArrowLeft" || e.key === "ArrowUp" || e.key === "PageUp" ? -1 : 1;
+        stepPdfPreviewPage(dir, isVert ? "y" : "x");
       } else if (
         (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown") &&
         state.mode === "edit" &&
