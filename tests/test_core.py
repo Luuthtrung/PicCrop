@@ -714,6 +714,7 @@ class TestOfflineDesktopServerAPI(unittest.TestCase):
                 # Kiểm tra duyệt thư mục Thùng rác (trash://), khôi phục về vị trí cũ & xóa vĩnh viễn
                 mock_trash_idx = os.path.join(tmpdir, "trash_index.json")
                 with (
+                    _mock.patch.object(_srv_mod.sys, "platform", "darwin"),
                     _mock.patch.object(_srv_mod, "_macos_trash_dir", return_value=mock_trash_dir),
                     _mock.patch.object(_srv_mod, "_trash_index_path", return_value=mock_trash_idx),
                     _mock.patch.object(_srv_mod, "_mac_restore_from_trash", side_effect=lambda s, d: (_shutil.move(s, d), True)[1]),

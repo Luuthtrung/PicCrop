@@ -64,7 +64,7 @@ Root: HKCU; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedType
 Root: HKCU; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedTypes"; ValueType: string; ValueName: ".jp2"; ValueData: ""; Tasks: associateimages
 
 Root: HKCU; Subkey: "Software\PicCrop\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey; Tasks: associateimages
-Root: HKCU; Subkey: "Software\PicCrop\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Crop ảnh tự động, tối ưu tài liệu và ghép ảnh / Print to ... offline"; Tasks: associateimages
+Root: HKCU; Subkey: "Software\PicCrop\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Crop ảnh tự động, tối ưu tài liệu và ghép ảnh / Print offline"; Tasks: associateimages
 Root: HKCU; Subkey: "Software\PicCrop\Capabilities\FileAssociations"; ValueType: string; ValueName: ".png"; ValueData: "PicCrop.Image"; Tasks: associateimages
 Root: HKCU; Subkey: "Software\PicCrop\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpg"; ValueData: "PicCrop.Image"; Tasks: associateimages
 Root: HKCU; Subkey: "Software\PicCrop\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpeg"; ValueData: "PicCrop.Image"; Tasks: associateimages
